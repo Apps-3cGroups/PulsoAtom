@@ -72,6 +72,26 @@ async function queuedSingleConversation(f) {
       configurationVersion: state.settings.version, configuration: structuredClone(configuration) } })).job;
 }
 
+test('automatic admission uses scoped source and queue operations for explicit selections', async () => {
+  const f = fixture(), observed = [];
+  const { catalog, settings, metadata, conversations } = await f.store.read();
+  f.store.readWithConversations = () => { throw new Error('Unexpected historical read'); };
+  f.store.readAutomationBatchSource = async ids => {
+    observed.push(ids);
+    return { catalog, settings, metadata, evaluations: [], conversations: conversations.filter(c => ids.includes(c.id)) };
+  };
+  f.store.automationQueueTransaction = (fn, options) => {
+    observed.push(options);
+    return f.store.transaction(fn);
+  };
+  const job = await queuedSingleConversation(f);
+  assert.deepEqual(observed, [['HN-0'], { revisionOf: undefined }]);
+  assert.equal(job.status, 'queued');
+  const state = await f.store.read();
+  assert.equal(state.dailyAssignments[0].jobId, job.id);
+  assert.deepEqual(state.tasks.map(task => task.profile.id), modelIds);
+});
+
 test('a future activation blocks detection and queued workers until the exact persisted instant', async () => {
   const f = fixture();
   const job = await queuedSingleConversation(f);
