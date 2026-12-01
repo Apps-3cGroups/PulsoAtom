@@ -27,9 +27,15 @@ export const fapShortagesQuery = z.object({
   unit: z.string().trim().regex(/^[a-zA-Z0-9_-]{1,24}$/).optional(),
 }).strict();
 const identifier = z.string().trim().min(1).max(128).regex(/^[^\p{Cc}]+$/u);
+const locationCode = z.string().trim().regex(/^[a-zA-Z0-9_-]{1,24}$/).transform(value => value.toUpperCase());
+export const fapShortageWindow = z.object({
+  reportedAt: z.string().datetime({ offset: true }).refine(value => Number.isFinite(Date.parse(value))),
+  unit: locationCode,
+  branch: locationCode,
+  regionalProductCode: z.string().trim().regex(/^[a-zA-Z0-9_-]{1,40}$/),
+}).strict();
 
-export async function readAdvisorFapShortages({ mapping, date, unit, env = process.env, fetchImpl = fetch }) {
-  const input = fapShortagesQuery.parse({ date, unit });
+async function queryShortages({ mapping, filters, matchesScope, operation, env, fetchImpl }) {
   const byKey = !!mapping.faUserKey;
   const selector = identifier.parse(byKey ? mapping.faUserKey : mapping.faUsername);
   const { tools } = await discoverGatewayTools({ env, fetchImpl });
@@ -42,13 +48,12 @@ export async function readAdvisorFapShortages({ mapping, date, unit, env = proce
   });
   const identity = byKey ? `TRIM(CAST(key_codigo_usuario AS VARCHAR)) = ${sqlLiteral(selector)}`
     : `LOWER(TRIM(CAST(usuario_ingreso AS VARCHAR))) = LOWER(${sqlLiteral(selector)})`;
-  const unitFilter = input.unit ? `AND UPPER(TRIM(CAST(codigo_unidad_negocio AS VARCHAR))) = ${sqlLiteral(input.unit.toUpperCase())}` : '';
   const select = Object.entries(columns).map(([alias, source]) => `CAST(${source} AS VARCHAR) AS "${alias}"`).join(', ');
   const { response, requestId } = await client.invoke({
-    toolKey: 'onelake', method: 'POST', path: '/query', operation: 'consultar-faltantes-asesor',
+    toolKey: 'onelake', method: 'POST', path: '/query', operation,
     body: {
       query: `SELECT ${select} FROM faltantes
-        WHERE TRY_CAST(fecha AS DATE) = DATE ${sqlLiteral(input.date)} AND ${identity} ${unitFilter}
+        WHERE ${identity} AND ${filters.join(' AND ')}
         ORDER BY TRY_CAST(fecha_ingreso AS TIMESTAMP) DESC NULLS LAST, codigo_faltante`,
       max_rows: maxRows,
     },
@@ -62,7 +67,7 @@ export async function readAdvisorFapShortages({ mapping, date, unit, env = proce
     const item = Object.fromEntries(fields.map(field => [field, row[field]?.trim() || null]));
     const matches = byKey ? item.userKey === selector
       : item.username?.toLowerCase() === selector.toLowerCase();
-    if (!matches || (input.unit && item.unit?.toUpperCase() !== input.unit.toUpperCase())) throw invalid();
+    if (!matches || !matchesScope(item)) throw invalid();
     return item;
   });
   const items = [...new Map(rows.map(row => [JSON.stringify(row), row])).values()];
@@ -71,8 +76,60 @@ export async function readAdvisorFapShortages({ mapping, date, unit, env = proce
   const ambiguous = observedUnits.length > 1 || observedKeys.length > 1;
   const observedFaUserKey = !byKey && !response.truncated && !ambiguous && observedUnits.length === 1 && observedKeys.length === 1
     && items.every(row => row.unit && row.userKey) ? observedKeys[0] : null;
-  const result = { date: input.date, matchBy: byKey ? 'key' : 'alias', items, observedUnits, observedFaUserKey, ambiguous,
+  const result = { matchBy: byKey ? 'key' : 'alias', items, observedUnits, observedFaUserKey, ambiguous,
     truncated: response.truncated, requestId };
   if (JSON.stringify(result).includes(env.AGENT_SHARED_TOKEN.trim())) throw invalid();
   return result;
+}
+
+const unitFilter = unit => `UPPER(TRIM(CAST(codigo_unidad_negocio AS VARCHAR))) = ${sqlLiteral(unit)}`;
+
+export async function readAdvisorFapShortages({ mapping, date, unit, env = process.env, fetchImpl = fetch }) {
+  const input = fapShortagesQuery.parse({ date, unit });
+  const normalizedUnit = input.unit?.toUpperCase();
+  const filters = [`TRY_CAST(fecha AS DATE) = DATE ${sqlLiteral(input.date)}`];
+  if (normalizedUnit) filters.push(unitFilter(normalizedUnit));
+  const result = await queryShortages({ mapping, filters,
+    matchesScope: item => !normalizedUnit || item.unit?.toUpperCase() === normalizedUnit,
+    operation: 'consultar-faltantes-asesor', env, fetchImpl });
+  return { date: input.date, ...result };
+}
+
+// DuckDB emits TIMESTAMPTZ offsets as +00 or +00:00. A timezone-less
+// value remains unverified so it cannot move a record into the window.
+function reportTime(value) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(value)) return NaN;
+  return Date.parse(value.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00'));
+}
+
+export async function verifyAdvisorFapWindow({ mapping, input, env = process.env, fetchImpl = fetch }) {
+  const { reportedAt, unit, branch, regionalProductCode } = fapShortageWindow.parse(input);
+  const start = Date.parse(reportedAt);
+  const end = start + 48 * 60 * 60 * 1000;
+  const { matchBy, items, truncated, requestId } = await queryShortages({
+    mapping, operation: 'verificar-ventana-faltante', env, fetchImpl,
+    filters: [
+      unitFilter(unit),
+      `UPPER(TRIM(CAST(codigo_sucursal AS VARCHAR))) = ${sqlLiteral(branch)}`,
+      `TRIM(CAST(codigo_producto_regional AS VARCHAR)) = ${sqlLiteral(regionalProductCode)}`,
+    ],
+    matchesScope: item => item.unit?.toUpperCase() === unit && item.branch?.toUpperCase() === branch
+      && item.regionalProductCode === regionalProductCode,
+  });
+  const matches = items.filter(item => {
+    const enteredAt = reportTime(item.enteredAt);
+    return Number.isFinite(enteredAt) && enteredAt >= start && enteredAt <= end;
+  });
+  let reason = null;
+  if (truncated) reason = 'consulta_truncada';
+  else if (matches.length > 1) reason = 'varias_coincidencias';
+  else if (items.some(item => !Number.isFinite(reportTime(item.enteredAt)))) reason = 'hora_de_ingreso_sin_verificar';
+  else if (matchBy !== 'key') reason = 'clave_de_fa_sin_verificar';
+  else if (!matches.length) reason = 'cobertura_de_bi_sin_confirmar';
+  else if (!matches[0].recordId) reason = 'codigo_de_registro_no_disponible';
+  return {
+    status: reason ? 'pendiente' : 'registrado', reason,
+    from: new Date(start).toISOString(), through: new Date(end).toISOString(),
+    matches, requestId,
+  };
 }

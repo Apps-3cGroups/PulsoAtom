@@ -4,7 +4,7 @@ import express from 'express';
 import request from 'supertest';
 import { mountAdvisorMappingRoutes } from '../src/advisor-mapping-routes.js';
 import { GatewayApiClient } from '../src/services/gatewayApiClient.js';
-import { readAdvisorFapShortages } from '../src/services/advisor-fap-shortages.js';
+import { readAdvisorFapShortages, verifyAdvisorFapWindow } from '../src/services/advisor-fap-shortages.js';
 
 const date = '2026-11-30';
 const id = '30000000-0000-4000-8000-000000000001';
@@ -122,4 +122,68 @@ test('la ruta solo consulta el vínculo activo guardado y evita cachear la respu
   current = mapping;
   await request(app).get(path).set('x-test-role', 'admin').expect('Cache-Control', 'no-store').expect(200);
   assert.deepEqual(consulted, [{ mapping, date, unit: 'FA' }]);
+});
+
+const windowInput = { reportedAt: '2026-11-28T08:02:00-06:00', unit: 'FA', branch: '003', regionalProductCode: '004' };
+const enteredOnTime = { ...sample, enteredAt: '2026-11-30 14:02:00.000000+00' };
+const withKey = { ...mapping, faUserKey: '0009' };
+
+test('verifica 48 horas desde el mensaje y acepta un registro en el límite exacto', async () => {
+  const { calls, fetchImpl } = fixture({ ...response, rows: [enteredOnTime] });
+  const result = await verifyAdvisorFapWindow({ mapping: withKey, input: windowInput, env, fetchImpl });
+  assert.deepEqual(result, {
+    status: 'registrado', reason: null, from: '2026-11-28T14:02:00.000Z', through: '2026-11-30T14:02:00.000Z',
+    matches: [enteredOnTime], requestId: 'req-sample',
+  });
+  const { body } = JSON.parse(calls[1].options.body);
+  assert.match(body.query, /TRIM\(CAST\(key_codigo_usuario AS VARCHAR\)\) = '0009'/);
+  assert.match(body.query, /TRIM\(CAST\(codigo_sucursal AS VARCHAR\)\)\) = '003'/);
+  assert.match(body.query, /TRIM\(CAST\(codigo_producto_regional AS VARCHAR\)\) = '004'/);
+  assert.doesNotMatch(body.query, /TRY_CAST\(fecha AS DATE\)/);
+});
+
+test('una consulta sin coincidencias, con identidad ambigua o sin hora verificable queda pendiente', async () => {
+  for (const [rows, advisor, truncated, reason] of [
+    [[], withKey, false, 'cobertura_de_bi_sin_confirmar'],
+    [[{ ...enteredOnTime, enteredAt: '2026-11-30 14:02:01+00' }], withKey, false, 'cobertura_de_bi_sin_confirmar'],
+    [[{ ...enteredOnTime, enteredAt: '2026-11-28 14:01:59+00' }], withKey, false, 'cobertura_de_bi_sin_confirmar'],
+    [[sample], withKey, false, 'hora_de_ingreso_sin_verificar'],
+    [[enteredOnTime], mapping, false, 'clave_de_fa_sin_verificar'],
+    [[enteredOnTime, { ...enteredOnTime, recordId: '002' }], withKey, false, 'varias_coincidencias'],
+    [[enteredOnTime], withKey, true, 'consulta_truncada'],
+  ]) {
+    const { fetchImpl } = fixture({ ...response, rows, row_count: rows.length, truncated });
+    const result = await verifyAdvisorFapWindow({ mapping: advisor, input: windowInput, env, fetchImpl });
+    assert.equal(result.status, 'pendiente');
+    assert.equal(result.reason, reason);
+    assert.equal(Object.hasOwn(result, 'flag'), false);
+  }
+});
+
+test('la verificación rechaza filas de otro producto y un inicio sin desplazamiento UTC', async () => {
+  const { calls, fetchImpl } = fixture({ ...response, rows: [{ ...enteredOnTime, regionalProductCode: '04' }] });
+  await assert.rejects(verifyAdvisorFapWindow({
+    mapping: withKey, input: { ...windowInput, reportedAt: '2026-11-28T08:02:00' }, env, fetchImpl,
+  }), { name: 'ZodError' });
+  assert.equal(calls.length, 0);
+  await assert.rejects(verifyAdvisorFapWindow({ mapping: withKey, input: windowInput, env, fetchImpl }),
+    { code: 'INVALID_FAP_RESPONSE' });
+});
+
+test('la verificación de 48 horas está reservada a administradores y usa el vínculo activo', async () => {
+  const app = express();
+  const consulted = [];
+  let current = { ...withKey, active: false };
+  mountAdvisorMappingRoutes(app, '/api', {
+    config: { demo: false }, store: { advisorMappings: { find: async () => current }, readAtomAdvisors: async () => [] },
+    requireAdmin(req, res, next) { if (req.get('x-test-role') !== 'admin') return res.sendStatus(403); next(); },
+    verifyFap: async input => { consulted.push(input); return { status: 'pendiente' }; },
+  });
+  app.use((error, _req, res, _next) => res.status(error.status || 422).json({ code: error.code }));
+  const endpoint = `/api/advisor-mappings/${id}/fap-shortage-window`;
+  await request(app).get(endpoint).query(windowInput).expect(403);
+  await request(app).get(endpoint).query(windowInput).set('x-test-role', 'admin').expect(409);
+  current = withKey;
+  await request(app).get(endpoint).query(windowInput).set('x-test-role', 'admin').expect('Cache-Control', 'no-store').expect(200);
+  assert.deepEqual(consulted, [{ mapping: withKey, input: windowInput }]);
 });
