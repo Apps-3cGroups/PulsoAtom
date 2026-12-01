@@ -5,6 +5,7 @@ import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { createState } from '../src/data/seed.js';
 import { matchesSomos3cPassword } from '../src/identity.js';
+import { AtomHistoryStore, MysqlStore } from '../src/store.js';
 
 const origin = 'http://127.0.0.1:3000';
 const hash = value => createHash('sha512').update(value).digest('hex');
@@ -65,4 +66,58 @@ test('una cuenta por correo de tblPersonas usa el permiso propio de Pulso', asyn
   person.active = false;
   await client.get('/pulsoAtom/api/auth/me').expect(401);
   assert.equal(state.users[0].passwordHash, undefined);
+});
+
+test('la lectura de usuarios de AtomHistoryStore solo consulta la tabla de usuarios', async () => {
+  const database = Object.create(MysqlStore.prototype);
+  const user = { id: 'somos3c-person:42', active: true };
+  database.pool = { async execute(sql) {
+    assert.equal(sql, 'SELECT payload FROM users ORDER BY sequence_id');
+    return [[{ payload: JSON.stringify(user) }]];
+  } };
+  assert.deepEqual(await new AtomHistoryStore(database).readUsers(), [user]);
+});
+
+test('listar, crear y actualizar accesos usan solo las operaciones de identidad', async () => {
+  let users = [{ id: 'somos3c-person:1', externalId: 1, externalGrant: true, active: true, role: 'admin', email: 'admin@example.test', name: 'Admin' }];
+  let sessions = [];
+  const people = [
+    { id: 1, username: 'admin@example.test', name: 'Admin', active: true, sourceRoles: [], passwordHash: hash('clave-admin') },
+    { id: 2, username: 'operador@example.test', name: 'Operador', active: true, sourceRoles: [], passwordHash: hash('clave-operador') },
+  ];
+  const identity = { mode: 'person-email', lookup: async username => people.find(p => p.username === username), byId: async id => people.find(p => p.id === id) };
+  const store = {
+    read() { throw new Error('Los accesos no deben leer el historial'); },
+    transaction() { throw new Error('Los accesos no deben escribir el historial'); },
+    async readUsers() { return structuredClone(users); },
+    async readAuthentication(id) { return { users, sessions: sessions.filter(s => s.id === id) }; },
+    async authenticationTransaction(fn) {
+      const draft = structuredClone({ users, sessions });
+      const response = await fn(draft);
+      ({ users, sessions } = draft);
+      return response;
+    },
+  };
+  const app = createApp(store, { demo: false, origin, sessionHours: 8, secureCookie: false }, { configured: false }, identity);
+  const admin = request.agent(app);
+  const operator = request.agent(app);
+  await write(admin, 'post', '/auth/login', { username: people[0].username, password: 'clave-admin' }).expect(200);
+  await write(admin, 'post', '/access/lookup', { username: people[1].username }).expect(200);
+  const created = (await write(admin, 'post', '/access/grants', { externalId: 2, role: 'supervisor' }).expect(201)).body.grant;
+  assert.deepEqual(created, { id: 'somos3c-person:2', externalId: 2, name: 'Operador', role: 'supervisor', active: true });
+  const path = `/access/grants/${encodeURIComponent(created.id)}`;
+  await write(operator, 'post', '/auth/login', { username: people[1].username, password: 'clave-operador' }).expect(200);
+  await operator.get('/pulsoAtom/api/access/grants').expect(403);
+  await write(admin, 'patch', '/access/grants/somos3c-person%3A1', { active: false }).expect(409);
+  const updated = (await write(admin, 'patch', path, { role: 'admin' }).expect(200)).body.grant;
+  assert.equal(updated.role, 'admin');
+  await operator.get('/pulsoAtom/api/access/grants').expect(200);
+  const inactive = (await write(admin, 'patch', path, { active: false }).expect(200)).body.grant;
+  assert.equal(inactive.active, false);
+  await operator.get('/pulsoAtom/api/auth/me').expect(401);
+  const active = (await write(admin, 'patch', path, { active: true }).expect(200)).body.grant;
+  assert.equal(active.active, true);
+  const list = (await admin.get('/pulsoAtom/api/access/grants').expect(200)).body.items;
+  assert.deepEqual(list[1], active);
+  assert.equal(Object.hasOwn(list[0], 'email'), false);
 });

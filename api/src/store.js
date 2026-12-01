@@ -170,6 +170,10 @@ export class MysqlStore {
     const [rows] = await this.pool.execute('SELECT payload FROM users WHERE email = ?', [email.toLowerCase()]);
     return rows[0] && decode(rows[0].payload);
   }
+  async readUsers() {
+    const [rows] = await this.pool.execute('SELECT payload FROM users ORDER BY sequence_id');
+    return rows.map(row => decode(row.payload));
+  }
   async authenticationTransaction(fn) { return this.transaction(fn, ['users', 'sessions']); }
   async loadAutomationQueue(connection) {
     const state = await this.load(connection, ['jobs', 'dailyAssignments', 'catalog', 'catalogVersions', 'modelPolicies']);
@@ -390,6 +394,7 @@ export class AtomHistoryStore {
   async readSettings() { return this.base.readSettings ? this.base.readSettings() : (await this.base.read()).settings || {}; }
   async settingsTransaction(fn) { return this.base.settingsTransaction ? this.base.settingsTransaction(fn) : this.base.transaction(state => fn(state.settings ||= {})); }
   async readAuthentication(id) { return this.base.readAuthentication ? this.base.readAuthentication(id) : this.base.read(); }
+  async readUsers() { return this.base.readUsers ? this.base.readUsers() : (await this.base.read()).users; }
   async readUserByEmail(email) { return this.base.readUserByEmail ? this.base.readUserByEmail(email) : (await this.base.read()).users.find(u => u.email.toLowerCase() === email.toLowerCase()); }
   async authenticationTransaction(fn) { return this.base.authenticationTransaction ? this.base.authenticationTransaction(fn) : this.base.transaction(fn); }
   async catalogTransaction(fn) { return this.base.catalogTransaction ? this.base.catalogTransaction(fn) : this.base.transaction(fn); }
