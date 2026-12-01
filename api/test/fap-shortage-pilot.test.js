@@ -13,8 +13,9 @@ const now = new Date('2026-12-01T20:00:00Z');
 const reportedAt = '2026-11-28T19:10:38.000Z';
 const deadline = '2026-11-30T19:10:38.000Z';
 const mapping = { id: '30000000-0000-4000-8000-000000000001', version: 4, country: 'HN', active: true,
-  atomAdvisorId: '7', faUsername: 'TEST.USER', faUserKey: 'FA03 - TEST.USER' };
-const scope = { unit: 'FA', branch: 'FA03', regionalProductCode: '004', faUserKey: mapping.faUserKey,
+  atomAdvisorId: '7', faUsername: 'TEST.USER', faUserKey: null };
+const observedKey = 'FA03 - TEST.USER';
+const scope = { unit: 'FA', branch: 'FA03', regionalProductCode: '004',
   mappingVersion: mapping.version, reference: 'VALIDACIÓN-FA-PRUEBA' };
 const coverage = { unit: scope.unit, branch: scope.branch, type: 'agotado',
   from: '2026-11-28T06:00:00Z', through: '2026-12-01T06:00:00Z', reference: 'CERTIFICADO-BI-PRUEBA' };
@@ -28,7 +29,7 @@ const manifest = fapPilotManifest.parse({ advisorMappingIds: [mapping.id],
   cases: [{ candidateId: candidate.id, scopes: [scope] }], coverage: [coverage] });
 const record = { recordId: '009', enteredAt: '2026-11-30 13:10:38-06', unit: scope.unit, branch: scope.branch,
   regionalProductCode: scope.regionalProductCode, product: 'Producto de prueba', reason: 'Prueba', action: null,
-  username: mapping.faUsername, userKey: mapping.faUserKey };
+  username: mapping.faUsername, userKey: observedKey };
 const env = { GATEWAY_BASE_URL: 'https://gateway.example.invalid', AGENT_SHARED_TOKEN: 'test-token-long-enough', GATEWAY_PORTAL_KEY: 'pulso' };
 
 function gateway(rows, { truncated = false, requestId = 'request-id' } = {}) {
@@ -80,7 +81,7 @@ test('localiza registros tanto al inicio como al límite exacto y respeta zona y
     assert.equal(result.cases[0].deadline, deadline);
     assert.equal(result.cases[0].recordId, '009');
     assert.equal(result.cases[0].requestId, 'request-id');
-    assert.match(connector.calls[0], /key_codigo_usuario.* OR LOWER\(TRIM\(CAST\(usuario_ingreso/);
+    assert.match(connector.calls[0], /WHERE LOWER\(TRIM\(CAST\(usuario_ingreso/);
     assert.match(connector.calls[0], /codigo_producto_regional AS VARCHAR\)\) = '004'/);
   }
 });
@@ -95,10 +96,9 @@ test('confirma omisión con carga certificada y mantiene pendientes las consulta
     [{ manifest: { ...manifest, coverage: [] } }, 'cobertura_de_bi_sin_confirmar'],
     [{ manifest: { ...manifest, coverage: [{ ...coverage, from: '2026-11-29T00:00:00Z' }] } }, 'cobertura_de_bi_sin_confirmar'],
     [{ manifest: { ...manifest, coverage: [{ ...coverage, type: 'no_manejado' }] } }, 'cobertura_de_bi_sin_confirmar'],
-    [{ manifest: { ...manifest, cases: [] } }, 'producto_o_sucursal_sin_verificar'],
-    [{ mappings: [{ ...mapping, faUserKey: null }] }, 'clave_de_fa_sin_verificar'],
-    [{ mappings: [{ ...mapping, version: 5 }] }, 'clave_de_fa_sin_verificar'],
-    [{ verify: gateway([{ ...record, userKey: 'FA03 - OTRA-CLAVE' }]).verify }, 'mapeo_ambiguo'],
+    [{ manifest: { ...manifest, cases: [] } }, 'producto_o_unidad_sin_verificar'],
+    [{ mappings: [{ ...mapping, active: false }] }, 'vinculo_de_fa_sin_verificar'],
+    [{ mappings: [{ ...mapping, version: 5 }] }, 'vinculo_de_fa_sin_verificar'],
     [{ verify: gateway([{ ...record, userKey: 'OTHER', username: 'OTHER' }]).verify }, 'error_de_consulta'],
     [{ verify: gateway([{ ...record, enteredAt: '2026-11-30 13:10:38' }]).verify }, 'hora_de_ingreso_sin_verificar'],
     [{ verify: gateway([], { truncated: true }).verify }, 'consulta_truncada'],
@@ -113,6 +113,27 @@ test('confirma omisión con carga certificada y mantiene pendientes las consulta
     assert.equal(result.cases[0].status, 'pendiente');
     assert.deepEqual(result.flags, { no_manejado: 0, agotado: 0 });
   }
+});
+
+test('el mismo alias puede registrar en cualquier sucursal de la unidad; una omisión exige cobertura de toda la unidad', async () => {
+  const { branch: _branch, ...unitScope } = scope;
+  const { branch: _coverageBranch, ...unitCoverage } = coverage;
+  const allBranches = fapPilotManifest.parse({ ...manifest, cases: [
+    { candidateId: candidate.id, scopes: [{ ...unitScope, faUserKey: observedKey }] },
+  ] });
+  assert.equal(Object.hasOwn(allBranches.cases[0].scopes[0], 'faUserKey'), false);
+  const alternate = { ...record, branch: 'FA34', userKey: 'FA34 - TEST.USER' };
+  const connector = gateway([alternate]);
+  const registered = await run({ manifest: allBranches, mappings: [{ ...mapping, faUserKey: observedKey }], verify: connector.verify });
+  assert.equal(registered.registered, 1);
+  assert.equal(registered.cases[0].report.branch, 'FA34');
+  assert.doesNotMatch(connector.calls[0], /codigo_sucursal AS VARCHAR\)\) =/);
+  const pending = await run({ manifest: allBranches });
+  assert.equal(pending.cases[0].reason, 'cobertura_de_bi_sin_confirmar');
+  const omitted = await run({ manifest: { ...allBranches, coverage: [unitCoverage] } });
+  assert.equal(omitted.cases[0].status, 'omision_confirmada');
+  const several = await run({ manifest: allBranches, verify: gateway([record, alternate]).verify });
+  assert.equal(several.cases[0].reason, 'varias_coincidencias');
 });
 
 test('una cobertura certificada para no manejados solo activa el flag de ese tipo', async () => {
@@ -156,7 +177,7 @@ test('publica con ID estable por producto y el detalle de Pulso muestra un solo 
   assert.equal(pilot.cases[0].messageId, '321');
   assert.equal(pilot.cases[0].requestId, 'request-id');
   assert.equal(presentFapPilot([...saved.values()], state.catalog).flags.length, 1);
-  assert.ok(!JSON.stringify(pilot).includes(mapping.faUserKey));
+  assert.ok(!JSON.stringify(pilot).includes(mapping.faUsername));
   assert.equal(state.catalog.find(row => row.id === pilotFlags.agotado).active, false);
   assert.deepEqual(state.evaluations, []);
 });
