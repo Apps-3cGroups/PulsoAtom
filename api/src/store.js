@@ -117,6 +117,7 @@ export class MysqlStore {
   // Reuse the same global lock as evaluation workers, but do not load or write
   // their tables. Fresh settings are merged inside the locked transaction.
   async settingsTransaction(fn) { return this.transaction(state => fn(state.settings ||= {}), []); }
+  async catalogTransaction(fn) { return this.transaction(fn, ['catalog', 'catalogVersions', 'catalogAudit']); }
   async readEvaluationConfiguration() {
     return this.readSnapshot(connection => this.load(connection, ['catalog']));
   }
@@ -184,6 +185,30 @@ export class MysqlStore {
   }
   async automationDetectionTransaction(fn) {
     return this.transaction(fn, ['jobs', 'dailyAssignments']);
+  }
+  async automationQueueTransaction(fn, { revisionOf, includeLegacy = false } = {}) {
+    const queues = ['jobs', 'dailyAssignments'];
+    return this.transaction(fn, [...queues, 'tasks', 'attempts'], async connection => {
+      const state = await this.load(connection, queues);
+      const runningIds = state.jobs.filter(job => job.status === 'running').map(job => job.id);
+      const taskJobs = new Set(runningIds);
+      if (revisionOf) taskJobs.add(revisionOf);
+      if (includeLegacy) for (const job of state.jobs) {
+        if (job.dailyActivity && !job.automation && !job.oneOffRun && job.status !== 'running') taskJobs.add(job.id);
+      }
+      // Reservation needs the queue and quotas. Only recovery and revisions
+      // access existing tasks; only recovery can update in-flight attempts.
+      for (const [key, ids] of [['tasks', [...taskJobs]], ['attempts', runningIds]]) {
+        for (const batch of rowBatches(ids.map(id => [id]))) {
+          const [rows] = await connection.execute(`SELECT payload FROM ${tables[key]}
+            WHERE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.jobId')) IN (${batch.map(() => '?').join(',')})
+            ${key === 'attempts' ? "AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.status')) = 'running'" : ''}
+            ORDER BY sequence_id`, batch.flat());
+          state[key].push(...rows.map(row => decode(row.payload)));
+        }
+      }
+      return state;
+    });
   }
   async loadEvaluationWorker(connection, jobId) {
     const state = await this.load(connection, ['jobs', 'catalog', 'catalogVersions', 'modelPolicies']);
@@ -367,8 +392,14 @@ export class AtomHistoryStore {
   async readAuthentication(id) { return this.base.readAuthentication ? this.base.readAuthentication(id) : this.base.read(); }
   async readUserByEmail(email) { return this.base.readUserByEmail ? this.base.readUserByEmail(email) : (await this.base.read()).users.find(u => u.email.toLowerCase() === email.toLowerCase()); }
   async authenticationTransaction(fn) { return this.base.authenticationTransaction ? this.base.authenticationTransaction(fn) : this.base.transaction(fn); }
+  async catalogTransaction(fn) { return this.base.catalogTransaction ? this.base.catalogTransaction(fn) : this.base.transaction(fn); }
   async readAutomationState() { return this.base.readAutomationState ? this.base.readAutomationState() : this.base.read(); }
   async automationDetectionTransaction(fn) { return this.base.automationDetectionTransaction ? this.base.automationDetectionTransaction(fn) : this.base.transaction(fn); }
+  async automationQueueTransaction(fn, options) { return this.base.automationQueueTransaction ? this.base.automationQueueTransaction(fn, options) : this.base.transaction(fn); }
+  async readAutomationBatchSource(conversationIds) {
+    const [state, source] = await Promise.all([this.readEvaluationConfiguration(), this.reader.read({ fresh: true, conversationIds })]);
+    return this.attach(state, source);
+  }
   evaluationWorker(jobId) {
     if (!this.base.evaluationWorker) return this;
     const worker = this.base.evaluationWorker(jobId);

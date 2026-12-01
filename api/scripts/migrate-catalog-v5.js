@@ -6,6 +6,6 @@ const options = databaseConfig();
 if (!options) throw new Error('Configura APP_DB_* antes de migrar el catálogo.');
 const store = new MysqlStore(options);
 try {
-  const changed = await store.transaction(state => migrateCatalogV5(state));
+  const changed = await store.catalogTransaction(state => migrateCatalogV5(state));
   console.log(changed ? 'Catálogo v5 aplicado. Se conservaron evaluaciones y revisiones históricas.' : 'El catálogo v5 ya estaba aplicado.');
 } finally { await store.close(); }

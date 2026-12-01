@@ -105,7 +105,10 @@ function recoverInterrupted(state) {
 }
 export async function recoverEvaluationJobs(store) {
   const state = await (store.readSchedulerState ? store.readSchedulerState() : store.read());
-  if (state.jobs.some(j => j.status === 'running' && Date.parse(j.updatedAt || j.createdAt) < Date.now() - 10 * 60_000)) await store.transaction(recoverInterrupted);
+  if (state.jobs.some(j => j.status === 'running' && Date.parse(j.updatedAt || j.createdAt) < Date.now() - 10 * 60_000)) {
+    if (store.automationQueueTransaction) await store.automationQueueTransaction(recoverInterrupted);
+    else await store.transaction(recoverInterrupted);
+  }
 }
 function pickCandidates(state, options) {
   let candidates = eligibleConversations(state, options);
@@ -149,7 +152,11 @@ function pickCandidates(state, options) {
   return options.dailyActivity ? withinDailyLimit(state, candidates, options) : candidates.slice(0, options.max ?? 20);
 }
 export async function startEvaluationBatch(store, evaluator, options = {}) {
-  const state = ensureEvaluationState(await readHistory(store, options.conversationIds));
+  const explicitAutomation = options.automation && Array.isArray(options.conversationIds) && options.pendingOnly === false
+    && (!options.purpose || options.purpose === 'operational') && !options.dailyActivity && !options.oneOffRun
+    && !options.scheduleDate && !options.sourceChangedAfter && !options.idempotencyKey;
+  const state = ensureEvaluationState(await (explicitAutomation && store.readAutomationBatchSource
+    ? store.readAutomationBatchSource(options.conversationIds) : readHistory(store, options.conversationIds)));
   const runtime = options.runtimeConfiguration || (state.settings.automation ? runtimeConfiguration(state.settings.automation) : null);
   const registry = asRegistry(evaluator).forState(state).withRuntime(runtime);
   if (!registry.configured) throw new AppError(503, 'Falta configurar un modelo habilitado.', 'AI_NOT_CONFIGURED');
@@ -213,7 +220,7 @@ export async function startEvaluationBatch(store, evaluator, options = {}) {
     return profiles.map(profile => ({ id: randomUUID(), jobId: job.id, conversationId: c.id,
       profile, fallback, codeResults, context: jobEvaluationContext(c, catalog, job, profile.id), status: 'pending', round: 1, evaluationId: null, error: null }));
   });
-  await store.transaction(draft => {
+  const admit = draft => {
     ensureEvaluationState(draft); recoverInterrupted(draft);
     if (draft.settings.evaluationMaintenance && draft.settings.evaluationMaintenance !== options.maintenanceId) throw new AppError(409, 'Se está renovando el histórico de evaluaciones.', 'EVALUATION_MAINTENANCE');
     if (registry.policy(draft).version !== policy.version) throw new AppError(409, 'La política cambió. Vuelve a iniciar la evaluación.', 'VERSION_CONFLICT');
@@ -265,7 +272,9 @@ export async function startEvaluationBatch(store, evaluator, options = {}) {
       jobId: job.id, modelProfiles: profiles, catalogVersions, createdAt: job.createdAt, demo: job.demo, authorName: options.author?.name || null,
       cases: candidates.map(c => ({ conversationId: c.id, country: c.country, date: c.date, ...jobEvaluationContext(c, catalog, job),
         codeResults: tasks.find(t => t.conversationId === c.id)?.codeResults || [] })) });
-  });
+  };
+  if (explicitAutomation && store.automationQueueTransaction) await store.automationQueueTransaction(admit, { revisionOf: job.automation.revisionOf });
+  else await store.transaction(admit);
   return { job, completion: options.automation ? Promise.resolve(job) : launch(store, registry, job, catalog, options.onProgress) };
 }
 function launch(store, registry, job, catalog, onProgress, selectedTaskIds) {

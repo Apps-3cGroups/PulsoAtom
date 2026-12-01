@@ -214,6 +214,7 @@ async function processAutomationQuantum(store, evaluator, { job, tasks }, date) 
 }
 
 async function prepareChangedSelection(store, evaluator, state, date) {
+  const transaction = (fn, revisionOf) => store.automationQueueTransaction ? store.automationQueueTransaction(fn, { revisionOf }) : store.transaction(fn);
   let inspected = 0;
   for (const job of state.jobs.filter(j => j.automation && !j.automation.cancelledAt && j.status !== 'running')) {
     const tasks = state.tasks.filter(t => t.jobId === job.id && ['SOURCE_CHANGED', 'RECONFIGURE_MODELS'].includes(t.error?.code) && t.status !== 'deferred');
@@ -221,31 +222,33 @@ async function prepareChangedSelection(store, evaluator, state, date) {
       if (!countryCanRun(state.settings, job.conversationCountries[id], date) || Date.parse(job.sourceRecheckAfter?.[id] || 0) > date.getTime()) continue;
       if (inspected++ >= state.settings.automation.blockSize) return false;
       try {
-        const source = await readSource(store, [id]);
+        const source = await (store.readAutomationBatchSource ? store.readAutomationBatchSource([id]) : readSource(store, [id]));
         const conversation = source.conversations.find(c => c.id === id);
         if (!conversation) throw new AppError(409, 'La conversación seleccionada todavía no está disponible en Atom.', 'SOURCE_UNAVAILABLE');
         const previous = state.tasks.find(t => t.jobId === job.id && t.conversationId === id);
         if (!tasks.some(t => t.conversationId === id && t.error?.code === 'RECONFIGURE_MODELS') && sourceFingerprint(conversation) === previous.context.sourceHash) {
-          await store.transaction(s => {
+          await transaction(s => {
             const j = s.jobs.find(j => j.id === job.id); j.sourceRecheckIds = (j.sourceRecheckIds || []).filter(value => value !== id);
             const a = s.dailyAssignments.find(a => a.jobId === job.id && a.conversationId === id);
             if (a) a.sourceVersion = automationSourceVersion(conversation);
             for (const task of s.tasks.filter(t => t.jobId === job.id && t.conversationId === id && t.error?.code === 'SOURCE_CHANGED' && t.status !== 'deferred')) {
               task.status = 'pending'; task.error = null; task.round++;
             }
-          });
+          }, job.id);
           continue;
         }
         await startEvaluationBatch(store, evaluator, { conversationIds: [id], max: 1, pendingOnly: false, includeOpen: job.automation.configuration.includeOpen,
           modelIds: job.modelProfiles.map(p => p.id), executionOrder: job.executionOrder, runtimeConfiguration: job.runtimeConfiguration,
           automation: { ...job.automation, revisionOf: job.id } });
-        await store.transaction(s => {
-          const alert = s.settings.automationRuntime?.alerts?.find(a => a.id === `revision:${job.id}:${id}`);
+        const updateAlert = settings => {
+          const alert = settings.automationRuntime?.alerts?.find(a => a.id === `revision:${job.id}:${id}`);
           if (alert) alert.resolvedAt = date.toISOString();
-        });
+        };
+        if (store.settingsTransaction) await store.settingsTransaction(updateAlert);
+        else await transaction(s => updateAlert(s.settings));
         return true;
       } catch (error) {
-        await store.transaction(s => {
+        await transaction(s => {
           const j = s.jobs.find(j => j.id === job.id);
           (j.sourceRecheckAfter ||= {})[id] = new Date(date.getTime() + state.settings.automation.pollSeconds * 1000).toISOString();
           recordAutomationAlert(s.settings, { id: `revision:${job.id}:${id}`, type: 'revision_attention', country: job.conversationCountries[id], activityDate: job.automation.activityDate,
@@ -261,7 +264,9 @@ export async function runAutomationTick(store, evaluator, date = new Date()) {
   await recoverEvaluationJobs(store);
   let state = await readState(store);
   if (state.settings.automation && state.jobs.some(j => j.dailyActivity && !j.automation && !j.oneOffRun && j.status !== 'running' && state.tasks.some(t => t.jobId === j.id && !['completed', 'deferred'].includes(t.status)))) {
-    await store.transaction(adoptLegacyAutomationJobs); state = await readState(store);
+    if (store.automationQueueTransaction) await store.automationQueueTransaction(adoptLegacyAutomationJobs, { includeLegacy: true });
+    else await store.transaction(adoptLegacyAutomationJobs);
+    state = await readState(store);
   }
   const config = state.settings.automation;
   const detectionVersion = state.settings.version;
