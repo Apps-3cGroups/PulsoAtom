@@ -39,10 +39,10 @@ export class FapShortagePilotStore {
     try {
       await connection.beginTransaction();
       if (ids.length) {
-        const [mappings] = await connection.execute(`SELECT id, active, version, fa_user_key AS faUserKey
+        const [mappings] = await connection.execute(`SELECT id, active, version, fa_username AS faUsername
           FROM advisor_mappings WHERE id IN (${ids.map(() => '?').join(',')}) FOR SHARE`, ids);
         if (conclusive.some(row => !mappings.some(mapping => mapping.id === row.mappingId && mapping.active
-          && mapping.version === row.mappingVersion && mapping.faUserKey === row.scope.faUserKey))) {
+          && mapping.version === row.mappingVersion && mapping.faUsername === row.faUsername))) {
           throw new AppError(409, 'Un vínculo de FA cambió durante la corrida. Vuelve a verificar los casos.', 'FAP_PILOT_MAPPING_CHANGED');
         }
       }

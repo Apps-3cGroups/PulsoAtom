@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AppError } from './errors.js';
 import { digest, sourceFingerprint } from './evaluation-context.js';
-import { fapShortageWindow, fapReportTime, verifyAdvisorFapWindow } from './services/advisor-fap-shortages.js';
+import { fapPilotShortageWindow, fapReportTime, verifyAdvisorFapWindow } from './services/advisor-fap-shortages.js';
 
 export const pilotFlags = Object.freeze({
   no_manejado: 'asistente_no_registro_faltante_no_manejado',
@@ -16,17 +16,18 @@ const dateFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: '
 const id = z.string().regex(/^[1-9]\d{0,19}$/);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const type = z.enum(['no_manejado', 'agotado']);
-const iso = fapShortageWindow.shape.reportedAt;
+const iso = fapPilotShortageWindow.shape.reportedAt;
 const reference = z.string().trim().min(3).max(200).regex(/^[^\p{Cc}]+$/u);
 const uniqueBy = (items, key) => new Set(items.map(key)).size === items.length;
 const candidateSelector = z.object({ conversationId: id, messageId: id, type }).strict();
-const scope = fapShortageWindow.omit({ reportedAt: true }).extend({
-  faUserKey: z.string().trim().min(1).max(128).regex(/^[^\p{Cc}]+$/u),
+const scope = fapPilotShortageWindow.omit({ reportedAt: true }).extend({
   mappingVersion: z.number().int().positive(),
   reference,
-});
+  // Accept prior private manifests and discard the branch-specific OneLake key.
+  faUserKey: z.string().max(128).optional(),
+}).transform(({ faUserKey: _legacyKey, ...input }) => input);
 const coverage = z.object({
-  unit: scope.shape.unit, branch: scope.shape.branch, type, from: iso, through: iso, reference,
+  unit: fapPilotShortageWindow.shape.unit, branch: fapPilotShortageWindow.shape.branch, type, from: iso, through: iso, reference,
 }).strict().refine(row => Date.parse(row.from) <= Date.parse(row.through));
 export const fapPilotManifest = z.object({
   advisorMappingIds: z.array(z.string().uuid()).min(1).max(3).refine(ids => uniqueBy(ids, value => value)),
@@ -88,9 +89,9 @@ export async function discoverFapPilot({ manifest, mappings, reader, repository,
         || !conversation.messages.some(message => message.id === item.messageId && message.actor === 'humano' && message.timestamp === item.reportedAt)) continue;
       const sourceHash = sourceFingerprint(conversation);
       const confirmedHits = matches.filter(hit => hit.sourceHash === sourceHash);
-      const { id: mappingId, version: mappingVersion, faUserKey } = mappingByAuthor.get(item.atomAdvisorId);
+      const { id: mappingId, version: mappingVersion, faUsername } = mappingByAuthor.get(item.atomAdvisorId);
       candidates.push({ ...item, id: digest([caseKey(item), sourceHash]), sourceHash, mappingId, mappingVersion,
-        hasFaUserKey: !!faUserKey, evaluationIds: [...new Set(confirmedHits.map(hit => hit.evaluationId))].sort() });
+        faUsername, evaluationIds: [...new Set(confirmedHits.map(hit => hit.evaluationId))].sort() });
     }
   }
   return candidates.slice(0, limit);
@@ -101,10 +102,9 @@ async function verifyCase({ candidate, scope: item, mapping, coverage, window, n
   const end = start + 48 * hour;
   if (!candidate.evaluationIds.length) return status('evaluacion_de_otra_version');
   if (start < window.from.getTime()) return status('fuera_de_retencion');
-  if (!mapping.faUserKey || (item && (item.faUserKey !== mapping.faUserKey || item.mappingVersion !== mapping.version))) {
-    return status('clave_de_fa_sin_verificar');
-  }
-  if (!item) return status('producto_o_sucursal_sin_verificar');
+  if (!mapping?.active || !mapping.faUsername || mapping.version !== candidate.mappingVersion
+    || item && item.mappingVersion !== mapping.version) return status('vinculo_de_fa_sin_verificar');
+  if (!item) return status('producto_o_unidad_sin_verificar');
   let result;
   try {
     const { unit, branch, regionalProductCode } = item;
@@ -114,7 +114,7 @@ async function verifyCase({ candidate, scope: item, mapping, coverage, window, n
     return supply('error_de_consulta', { errorCode });
   }
   const query = { requestId: result.requestId, matches: result.matches.map(row => ({
-    recordId: row.recordId, enteredAt: row.enteredAt, reason: row.reason, action: row.action,
+    recordId: row.recordId, branch: row.branch?.toUpperCase(), enteredAt: row.enteredAt, reason: row.reason, action: row.action,
   })) };
   if (!result.requestId) return supply('consulta_sin_referencia', query);
   if (result.status === 'registrado') {
@@ -124,7 +124,8 @@ async function verifyCase({ candidate, scope: item, mapping, coverage, window, n
   }
   if (result.reason !== 'cobertura_de_bi_sin_confirmar') return supply(result.reason, query);
   if (now.getTime() < end) return supply('ventana_abierta', query);
-  const certificate = coverage.find(row => row.type === candidate.type && row.unit === item.unit && row.branch === item.branch
+  const certificate = coverage.find(row => row.type === candidate.type && row.unit === item.unit
+    && (!row.branch || row.branch === item.branch)
     && Date.parse(row.from) <= start && Date.parse(row.through) >= end
     && Date.parse(row.through) <= window.unpublishedSince && Date.parse(row.through) <= now.getTime());
   if (end >= window.unpublishedSince || !certificate) return supply('cobertura_de_bi_sin_confirmar', query);
@@ -148,7 +149,7 @@ export async function runFapPilot({ manifest, candidates, mappings, repository, 
     const decision = await verifyCase({ candidate, scope: item, mapping, coverage: manifest.coverage, window, now, verify });
     checks.push({ candidate, item, decision });
   }
-  const recordKey = ({ item, decision }) => JSON.stringify([item.unit, item.branch, decision.recordId]);
+  const recordKey = ({ item, decision }) => JSON.stringify([item.unit, decision.report.branch, decision.recordId]);
   const assigned = new Map();
   for (const check of checks.filter(row => row.decision.status === 'registrado')) {
     const key = recordKey(check);
@@ -159,7 +160,8 @@ export async function runFapPilot({ manifest, candidates, mappings, repository, 
       ? supply('registro_coincide_con_varios_casos', { requestId: decision.requestId, recordId: decision.recordId })
       : decision;
     return { ...candidate, ...outcome, id: digest([candidate.id, item?.regionalProductCode ?? null]), candidateId: candidate.id,
-      checkedAt: now.toISOString(), deadline: toIso(Date.parse(candidate.reportedAt) + 48 * hour), runId, adminId, scope: item };
+      checkedAt: now.toISOString(), deadline: toIso(Date.parse(candidate.reportedAt) + 48 * hour),
+      runId, adminId, scope: item, faUsername: mappingById.get(candidate.mappingId)?.faUsername };
   });
   if (!reportOnly) await repository.save(rows);
   const flags = { no_manejado: 0, agotado: 0 };
@@ -179,7 +181,8 @@ export function presentFapPilot(rows, catalog) {
     id: row.id, type: row.type, flagId: row.flagId || null, status: row.status, reason: row.reason || null,
     messageId: row.messageId, reportedAt: row.reportedAt, deadline: row.deadline, checkedAt: row.checkedAt,
     productCode: row.scope?.regionalProductCode || null,
-    recordId: row.recordId || null, enteredAt: row.enteredAt || null, requestId: row.requestId || null,
+    recordId: row.recordId || null, branch: row.report?.branch || row.scope?.branch || null,
+    enteredAt: row.enteredAt || null, requestId: row.requestId || null,
   }));
   const flags = [...new Set(cases.filter(row => row.status === 'omision_confirmada').map(row => row.flagId))]
     .map(id => ({ id, name: catalog.find(item => item.id === id)?.name || id }));

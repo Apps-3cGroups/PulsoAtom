@@ -34,9 +34,10 @@ export const fapShortageWindow = z.object({
   branch: locationCode,
   regionalProductCode: z.string().trim().regex(/^[a-zA-Z0-9_-]{1,40}$/),
 }).strict();
+export const fapPilotShortageWindow = fapShortageWindow.partial({ branch: true });
 
-async function queryShortages({ mapping, filters, matchesScope, operation, env, fetchImpl, checkAlias = false }) {
-  const byKey = !!mapping.faUserKey;
+async function queryShortages({ mapping, filters, matchesScope, operation, env, fetchImpl, byAlias = false }) {
+  const byKey = !byAlias && !!mapping.faUserKey;
   const selector = identifier.parse(byKey ? mapping.faUserKey : mapping.faUsername);
   const { tools } = await discoverGatewayTools({ env, fetchImpl });
   if (!tools.some(tool => tool.key === 'onelake' && tool.status === 'active')) {
@@ -46,10 +47,8 @@ async function queryShortages({ mapping, filters, matchesScope, operation, env, 
     baseUrl: env.GATEWAY_BASE_URL, token: env.AGENT_SHARED_TOKEN, portalKey: env.GATEWAY_PORTAL_KEY ?? 'portal-pulso',
     timeoutMs: 60000, fetchImpl,
   });
-  const keyCheck = `TRIM(CAST(key_codigo_usuario AS VARCHAR)) = ${sqlLiteral(selector)}`;
-  const alias = checkAlias ? identifier.parse(mapping.faUsername) : selector;
-  const aliasCheck = `LOWER(TRIM(CAST(usuario_ingreso AS VARCHAR))) = LOWER(${sqlLiteral(alias)})`;
-  const identity = checkAlias ? `(${keyCheck} OR ${aliasCheck})` : byKey ? keyCheck : aliasCheck;
+  const identity = byKey ? `TRIM(CAST(key_codigo_usuario AS VARCHAR)) = ${sqlLiteral(selector)}`
+    : `LOWER(TRIM(CAST(usuario_ingreso AS VARCHAR))) = LOWER(${sqlLiteral(selector)})`;
   const select = Object.entries(columns).map(([alias, source]) => `CAST(${source} AS VARCHAR) AS "${alias}"`).join(', ');
   const { response, requestId } = await client.invoke({
     toolKey: 'onelake', method: 'POST', path: '/query', operation,
@@ -67,8 +66,7 @@ async function queryShortages({ mapping, filters, matchesScope, operation, env, 
   const rows = response.rows.map(row => {
     if (!row || fields.some(field => row[field] !== null && typeof row[field] !== 'string')) throw invalid();
     const item = Object.fromEntries(fields.map(field => [field, row[field]?.trim() || null]));
-    const matchesAlias = item.username?.toLowerCase() === alias.toLowerCase();
-    const matches = byKey ? item.userKey === selector || checkAlias && matchesAlias : matchesAlias;
+    const matches = byKey ? item.userKey === selector : item.username?.toLowerCase() === selector.toLowerCase();
     if (!matches || !matchesScope(item)) throw invalid();
     return item;
   });
@@ -107,17 +105,15 @@ export function fapReportTime(value) {
 }
 
 export async function verifyAdvisorFapWindow({ mapping, input, env = process.env, fetchImpl = fetch, pilot = false }) {
-  const { reportedAt, unit, branch, regionalProductCode } = fapShortageWindow.parse(input);
+  const { reportedAt, unit, branch, regionalProductCode } = (pilot ? fapPilotShortageWindow : fapShortageWindow).parse(input);
   const start = Date.parse(reportedAt);
   const end = start + 48 * 60 * 60 * 1000;
+  const filters = [unitFilter(unit), `TRIM(CAST(codigo_producto_regional AS VARCHAR)) = ${sqlLiteral(regionalProductCode)}`];
+  if (branch) filters.push(`UPPER(TRIM(CAST(codigo_sucursal AS VARCHAR))) = ${sqlLiteral(branch)}`);
   const { matchBy, items, truncated, requestId } = await queryShortages({
-    mapping, operation: pilot ? 'verificar-faltante-piloto' : 'verificar-ventana-faltante', env, fetchImpl, checkAlias: pilot,
-    filters: [
-      unitFilter(unit),
-      `UPPER(TRIM(CAST(codigo_sucursal AS VARCHAR))) = ${sqlLiteral(branch)}`,
-      `TRIM(CAST(codigo_producto_regional AS VARCHAR)) = ${sqlLiteral(regionalProductCode)}`,
-    ],
-    matchesScope: item => item.unit?.toUpperCase() === unit && item.branch?.toUpperCase() === branch
+    mapping, operation: pilot ? 'verificar-faltante-piloto' : 'verificar-ventana-faltante', env, fetchImpl, byAlias: pilot,
+    filters,
+    matchesScope: item => item.unit?.toUpperCase() === unit && (!branch || item.branch?.toUpperCase() === branch)
       && item.regionalProductCode === regionalProductCode,
   });
   const matches = items.filter(item => {
@@ -126,11 +122,11 @@ export async function verifyAdvisorFapWindow({ mapping, input, env = process.env
   });
   let reason = null;
   if (truncated) reason = 'consulta_truncada';
-  else if (pilot && matches.some(item => item.userKey !== mapping.faUserKey)) reason = 'mapeo_ambiguo';
   else if (matches.length > 1) reason = 'varias_coincidencias';
   else if (items.some(item => !Number.isFinite(fapReportTime(item.enteredAt)))) reason = 'hora_de_ingreso_sin_verificar';
-  else if (matchBy !== 'key') reason = 'clave_de_fa_sin_verificar';
+  else if (!pilot && matchBy !== 'key') reason = 'clave_de_fa_sin_verificar';
   else if (!matches.length) reason = 'cobertura_de_bi_sin_confirmar';
+  else if (!matches[0].branch) reason = 'sucursal_del_registro_sin_verificar';
   else if (!matches[0].recordId) reason = 'codigo_de_registro_no_disponible';
   return {
     status: reason ? 'pendiente' : 'registrado', reason,
