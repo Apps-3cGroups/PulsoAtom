@@ -43,11 +43,18 @@ test('el catálogo permite agregar un alias, vincularlo por ID y activar o inact
     const { AdvisorMappings, PortalContext } = await import(pathToFileURL(entry).href);
     const { document } = dom.window;
     let item;
-    let reads = 0;
+    let reads = 0, fapRequests = 0;
     globalThis.fetch = async (url, { method, body }) => {
       const path = new URL(url, 'http://localhost').pathname;
       if (method === 'GET' && path.endsWith('/atom-advisors')) {
         return Response.json({ items: [{ id: '7', name: 'Asesor sintético', active: true, countries: ['HN'] }] });
+      }
+      if (method === 'GET' && path.endsWith('/mapping/fap-shortages')) {
+        fapRequests += 1;
+        assert.match(new URL(url, 'http://localhost').searchParams.get('date'), /^\d{4}-\d{2}-\d{2}$/);
+        return Response.json({ date: '2026-11-30', matchBy: 'alias', requestId: 'fap-test', observedFaUserKey: '0009', items: [
+          { recordId: '009', enteredAt: '2026-11-30T08:00:00', unit: 'FA', branch: '003', product: 'Producto sintético', regionalProductCode: '002', reason: 'Razón de prueba' },
+        ] });
       }
       if (method === 'GET') { reads += 1; return Response.json({ items: [] }); }
       const fields = JSON.parse(body);
@@ -88,12 +95,19 @@ test('el catálogo permite agregar un alias, vincularlo por ID y activar o inact
     await click(button('Guardar'));
     assert.match(tbody().textContent, /DEMO.USER.*Pendiente/);
     assert.equal(button('Activar', tbody()).disabled, true);
+    assert.equal(button('Consultar FAP', tbody()).disabled, true);
     await click(button('Editar', tbody()));
     await pick('Asesor de Atom', 'Asesor sintético · Atom 7 · HN');
     await click(button('Guardar'));
     assert.match(tbody().textContent, /Asesor sintético.*Inactivo/);
     await click(button('Activar', tbody()));
     assert.match(tbody().textContent, /Activo/);
+    await click(button('Consultar FAP', tbody()));
+    const report = [...document.querySelectorAll('.ant-modal')].find(el => el.textContent.includes('Faltantes en FA Procesos'));
+    assert.match(report.textContent, /Clave de FA observada · 0009/);
+    assert.match(report.textContent, /Producto sintético/);
+    await click(button('Cerrar', report));
+    assert.equal(fapRequests, 1);
     await click(button('Inactivar', tbody()));
     await click(button('Inactivar', document.querySelector('.ant-popconfirm')));
     assert.match(tbody().textContent, /Inactivo/);
