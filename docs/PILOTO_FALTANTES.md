@@ -1,5 +1,13 @@
 # Piloto manual de faltantes en Honduras
 
+## Desde el detalle de la conversación
+
+En una conversación evaluada, abre **Verificación de faltantes en FA Procesos → Validar faltante** con una cuenta administradora. Pulso usa el mensaje detectado y el usuario de FA vinculado a quien lo escribió. Ingresa la unidad y el código regional del producto. La sucursal es opcional para consultar toda la unidad. **Verificar y guardar** muestra el estado y la evidencia en el mismo detalle.
+
+Adjunta fechas y referencia de BI solo si hay una confirmación de cobertura completa para el alcance consultado. Pulso guarda como pendiente una búsqueda vacía con cobertura sin certificar y marca la omisión correspondiente si la consulta y la cobertura verifican las 48 horas.
+
+## Corridas por lote
+
 Ejecutar los comandos desde `api/` con la configuración real de Pulso, Atom y GatewayAgents. Usar el ID de un administrador activo de Pulso para registrar quién ejecutó la revisión. La publicación requiere la migración incluida en el despliegue.
 
 ```sh

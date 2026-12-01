@@ -1,6 +1,6 @@
 import { Button, Card, Tag } from 'antd';
 
-const labels = { no_manejado: 'Producto no manejado', agotado: 'Producto agotado' };
+export const shortageLabels = { no_manejado: 'Producto no manejado', agotado: 'Producto agotado' };
 const statuses = { registrado: 'Registrado', omision_confirmada: 'Omisión confirmada', pendiente: 'Pendiente' };
 const reasons = {
   evaluacion_de_otra_version: 'La evaluación corresponde a otra versión de la conversación.',
@@ -22,13 +22,14 @@ const reasons = {
   registro_coincide_con_varios_casos: 'El mismo registro coincide con varios casos.',
 };
 
-export default function FapShortagePilotResults({ pilot, clock, onShowMessage }) {
-  if (!pilot?.cases?.length) return null;
-  return <Card size="small" className="detail-alert" title="Verificación de faltantes en FA Procesos">
+export default function FapShortagePilotResults({ pilot, clock, onShowMessage, onValidate }) {
+  if (!pilot?.cases?.length && !onValidate) return null;
+  return <Card size="small" className="detail-alert" title="Verificación de faltantes en FA Procesos"
+    extra={onValidate && <Button size="small" onClick={onValidate}>Validar faltante</Button>}>
     {pilot.flags.map(flag => <Tag color="error" key={flag.id}>{flag.name}</Tag>)}
-    <ul>
+    {pilot.cases.length > 0 && <ul>
       {pilot.cases.map(row => <li key={row.id}>
-        <strong>{labels[row.type]} · {statuses[row.status]}</strong>
+        <strong>{shortageLabels[row.type]} · {statuses[row.status]}</strong>
         {row.productCode && <span> · Código {row.productCode}</span>}
         {row.branch && <span> · Sucursal {row.branch}</span>}
         {row.recordId && row.enteredAt && <span> · Registro {row.recordId} · {clock.dateTime(row.enteredAt)}</span>}
@@ -36,6 +37,6 @@ export default function FapShortagePilotResults({ pilot, clock, onShowMessage })
         <div className="muted small">Plazo · {clock.dateTime(row.deadline)}{row.requestId && <> · Consulta {row.requestId}</>}</div>
         <Button type="link" size="small" onClick={() => onShowMessage(row.messageId)}>Ver mensaje de Atom</Button>
       </li>)}
-    </ul>
+    </ul>}
   </Card>;
 }
