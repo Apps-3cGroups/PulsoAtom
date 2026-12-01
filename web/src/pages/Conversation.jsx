@@ -11,6 +11,7 @@ import { useApi, usePortal } from '../hooks';
 import ConversationMetrics from '../components/ConversationMetrics';
 import ConversationModelReviews from '../components/ConversationModelReviews';
 import ConversationTranscript from '../components/ConversationTranscript';
+import FapShortagePilotResults from '../components/FapShortagePilotResults';
 import ConversationChecklist, { ConversationFlagDetails } from '../components/ConversationChecklist';
 import ReviewModal, { reviewActions, canReviewVariable, nextReviewAction } from '../components/ReviewModal';
 import { PageHeading, ErrorState, LoadingState, EmptyState, dateText } from '../components/common';
@@ -90,6 +91,7 @@ export default function Conversation() {
     {selection?.timeCorrectionCount > 0 && <Alert className="detail-alert" showIcon type="info" message="Resultados originales de la selección" description={reviewSelectionSourceNote(selection)} />}
     {!c.evaluated && <Alert className="detail-alert" showIcon type="info" message="Esta conversación todavía no está evaluada" description="Puedes leer todos los mensajes. Los flags aparecerán cuando se complete su evaluación." />}
     {c.evaluated && ['partial', 'review_pending'].includes(status) && <Alert className="detail-alert" showIcon type="warning" message={status === 'review_pending' ? 'Falta una revisión de modelo' : 'Conversación evaluada con incidencias'} description={status === 'review_pending' ? 'Las respuestas guardadas están en Modelos. Los flags automáticos requieren coincidencia de ambos modelos.' : 'Los resultados válidos están guardados. Algunas variables tienen errores técnicos; no se interpretan como eventos ausentes.'} action={<Button size="small" onClick={() => showChecklist(true)}>Ver detalle</Button>} />}
+    <FapShortagePilotResults pilot={c.fapShortagePilot} clock={clock} onShowMessage={showMessage} />
     <ConversationTranscript key={c.id} conversation={c} index={messageFlags} eligibleFlags={eligibleFlags} filters={filters} onFiltersChange={changeFilters} highlight={highlight.id} selectedFlagId={selectedMessageFlagId} onSelectFlag={selectMessageFlag} onFocusMessage={messageId => setHighlight(value => ({ id: String(messageId), revision: value.revision + 1 }))} onShowFlag={showFlag} onShowContext={showMessage} onAddFlag={(variable, messageId) => setEditing({ variable, action: 'levantar', messageId })} />
     <Drawer open={!!inspector} title={titles[inspector]} onClose={() => setInspector(null)} width={inspector === 'metrics' ? 1120 : 960} className="conversation-inspector" destroyOnHidden>
       {inspector !== 'metrics' && <p className="message-timezone">{clock.label}</p>}

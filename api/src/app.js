@@ -1,5 +1,6 @@
 import { mountAutomationRoutes } from './automation-routes.js';
 import { mountAdvisorMappingRoutes } from './advisor-mapping-routes.js';
+import { presentFapPilot } from './fap-shortage-pilot.js';
 import { applyReviewSelection, publicReviewSelection } from './review-selection.js';
 import { sendNavigationJson } from './navigation-response.js';
 import { activeReason, publicOneOffRuns } from './one-off-evaluations.js';
@@ -342,6 +343,10 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     if (!conversation) throw new AppError(404, 'No se encontró esta conversación.', 'NOT_FOUND');
     await expose(state, req.user.id, [conversation], query.modelProfileId);
     const detail = conversationView(state, conversation, viewContext(state, query.modelProfileId), true);
+    if (!config.demo && !query.modelProfileId && conversation.country === 'HN' && store.fapShortagePilot) {
+      const checks = await store.fapShortagePilot.readForConversation(conversation.id, sourceFingerprint(conversation));
+      detail.fapShortagePilot = presentFapPilot(checks.filter(row => row.documentId === conversation.sourceDocumentId), state.catalog);
+    }
     // Read-only daily figures are separate from the original saved evaluation.
     detail.dailyMetrics = conversationDailyMetrics(conversation, { timezone: config.timezone });
     res.json({ conversation: detail, reviewSelection: query.reviewSelection ? publicReviewSelection(state) : null });

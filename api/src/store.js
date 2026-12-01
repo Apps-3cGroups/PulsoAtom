@@ -9,6 +9,7 @@ import { enableNavigationSummaryCache } from './navigation-cache.js';
 import { navigationSummaryProjection, decodeNavigationSummary } from './navigation-projection.js';
 import { requireReviewSelection, applyReviewSelection } from './review-selection.js';
 import { AdvisorMappingStore } from './advisor-mapping-store.js';
+import { FapShortagePilotStore } from './fap-shortage-pilot-store.js';
 
 export class DemoStore {
   constructor(filename) { this.filename = filename; this.queue = Promise.resolve(); }
@@ -113,6 +114,7 @@ export class MysqlStore {
   constructor(options) {
     this.pool = mysql.createPool(options);
     this.advisorMappings = new AdvisorMappingStore(this.pool);
+    this.fapShortagePilot = new FapShortagePilotStore(this.pool);
   }
   async readSettings() {
     const [rows] = await this.pool.execute("SELECT payload FROM portal_settings WHERE id = 'settings'");
@@ -395,6 +397,7 @@ export class MysqlStore {
 export class AtomHistoryStore {
   constructor(base, reader) { this.base = base; this.reader = reader; }
   get advisorMappings() { return this.base.advisorMappings; }
+  get fapShortagePilot() { return this.base.fapShortagePilot; }
   async readAtomAdvisors(id) { return this.reader.readAdvisorDirectory(id); }
   async read() { return this.base.read(); }
   async readSettings() { return this.base.readSettings ? this.base.readSettings() : (await this.base.read()).settings || {}; }

@@ -1,0 +1,187 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { AppError } from './errors.js';
+import { digest, sourceFingerprint } from './evaluation-context.js';
+import { fapShortageWindow, fapReportTime, verifyAdvisorFapWindow } from './services/advisor-fap-shortages.js';
+
+export const pilotFlags = Object.freeze({
+  no_manejado: 'asistente_no_registro_faltante_no_manejado',
+  agotado: 'asistente_no_registro_faltante_agotado',
+});
+const baseFlags = { faltante_no_manejado: 'no_manejado', faltante_agotado: 'agotado' };
+const limit = 20;
+const hour = 3600000;
+const zone = 'America/Tegucigalpa';
+const dateFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' });
+const id = z.string().regex(/^[1-9]\d{0,19}$/);
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+const type = z.enum(['no_manejado', 'agotado']);
+const iso = fapShortageWindow.shape.reportedAt;
+const reference = z.string().trim().min(3).max(200).regex(/^[^\p{Cc}]+$/u);
+const uniqueBy = (items, key) => new Set(items.map(key)).size === items.length;
+const candidateSelector = z.object({ conversationId: id, messageId: id, type }).strict();
+const scope = fapShortageWindow.omit({ reportedAt: true }).extend({
+  faUserKey: z.string().trim().min(1).max(128).regex(/^[^\p{Cc}]+$/u),
+  mappingVersion: z.number().int().positive(),
+  reference,
+});
+const coverage = z.object({
+  unit: scope.shape.unit, branch: scope.shape.branch, type, from: iso, through: iso, reference,
+}).strict().refine(row => Date.parse(row.from) <= Date.parse(row.through));
+export const fapPilotManifest = z.object({
+  advisorMappingIds: z.array(z.string().uuid()).min(1).max(3).refine(ids => uniqueBy(ids, value => value)),
+  priority: z.array(candidateSelector).max(limit).default([]),
+  cases: z.array(z.object({ candidateId: hash, scopes: z.array(scope).min(1).max(limit)
+    .refine(rows => uniqueBy(rows, row => row.regionalProductCode)) }).strict()).max(limit)
+    .refine(rows => uniqueBy(rows, row => row.candidateId)).default([]),
+  coverage: z.array(coverage).max(limit).default([]),
+}).strict();
+
+const eventKey = ({ conversationId, messageId }) => `${conversationId}:${messageId}`;
+const caseKey = item => `${eventKey(item)}:${item.type}`;
+const status = reason => ({ status: 'pendiente', reason });
+const toIso = time => new Date(time).toISOString();
+const supply = (reason, evidence) => ({ ...status(reason), ...evidence });
+
+export function fapPilotWindow(now) {
+  const today = dateFormatter.format(now);
+  // The seven published days exclude the current day in the pilot's zone.
+  const unpublishedSince = Date.parse(`${today}T00:00:00-06:00`);
+  return { from: new Date(unpublishedSince - 7 * 24 * hour), unpublishedSince };
+}
+
+export async function discoverFapPilot({ manifest, mappings, reader, repository, now }) {
+  const window = fapPilotWindow(now);
+  const mappingByAuthor = new Map(mappings.map(mapping => [String(mapping.atomAdvisorId), mapping]));
+  const advisorIds = [...mappingByAuthor.keys()];
+  const latestMatureStart = new Date(now.getTime() - 48 * hour);
+  const preferred = new Set(manifest.priority.map(caseKey));
+  const preferredIds = [...new Set(manifest.priority.map(row => row.conversationId))];
+  const [recent, selected] = await Promise.all([
+    reader.readFapPilotEvents(advisorIds, { from: window.from, through: latestMatureStart }),
+    reader.readFapPilotEvents(advisorIds, { conversationIds: preferredIds }),
+  ]);
+  const events = new Map([...recent, ...selected].filter(row => row.reportedAt).map(row => [eventKey(row), row]));
+  const hits = await repository.readHits([...new Set([...events.values()].map(row => row.conversationId))], Object.keys(baseFlags));
+  const groups = new Map();
+  for (const hit of hits) {
+    const event = events.get(eventKey(hit));
+    const shortage = baseFlags[hit.variableId];
+    if (!event || !shortage) continue;
+    const item = { ...event, type: shortage };
+    const key = caseKey(item);
+    const reportedAt = Date.parse(item.reportedAt);
+    if (!preferred.has(key) && (reportedAt < window.from.getTime() || reportedAt > latestMatureStart.getTime())) continue;
+    if (!groups.has(key)) groups.set(key, { ...item, hits: [] });
+    groups.get(key).hits.push(hit);
+  }
+  const ranked = [...groups.values()].sort((a, b) => Number(preferred.has(caseKey(b))) - Number(preferred.has(caseKey(a)))
+    || b.reportedAt.localeCompare(a.reportedAt) || caseKey(a).localeCompare(caseKey(b)));
+  const candidates = [];
+  for (let offset = 0; offset < ranked.length && candidates.length < limit; offset += limit) {
+    const batch = ranked.slice(offset, offset + limit);
+    const { conversations } = await reader.read({ fresh: true, conversationIds: [...new Set(batch.map(row => row.conversationId))] });
+    const byId = new Map(conversations.map(conversation => [conversation.id, conversation]));
+    for (const { hits: matches, ...item } of batch) {
+      const conversation = byId.get(item.conversationId);
+      if (!conversation || conversation.country !== 'HN' || conversation.sourceDocumentId !== item.documentId
+        || !conversation.messages.some(message => message.id === item.messageId && message.actor === 'humano' && message.timestamp === item.reportedAt)) continue;
+      const sourceHash = sourceFingerprint(conversation);
+      const confirmedHits = matches.filter(hit => hit.sourceHash === sourceHash);
+      const { id: mappingId, version: mappingVersion, faUserKey } = mappingByAuthor.get(item.atomAdvisorId);
+      candidates.push({ ...item, id: digest([caseKey(item), sourceHash]), sourceHash, mappingId, mappingVersion,
+        hasFaUserKey: !!faUserKey, evaluationIds: [...new Set(confirmedHits.map(hit => hit.evaluationId))].sort() });
+    }
+  }
+  return candidates.slice(0, limit);
+}
+
+async function verifyCase({ candidate, scope: item, mapping, coverage, window, now, verify }) {
+  const start = Date.parse(candidate.reportedAt);
+  const end = start + 48 * hour;
+  if (!candidate.evaluationIds.length) return status('evaluacion_de_otra_version');
+  if (start < window.from.getTime()) return status('fuera_de_retencion');
+  if (!mapping.faUserKey || (item && (item.faUserKey !== mapping.faUserKey || item.mappingVersion !== mapping.version))) {
+    return status('clave_de_fa_sin_verificar');
+  }
+  if (!item) return status('producto_o_sucursal_sin_verificar');
+  let result;
+  try {
+    const { unit, branch, regionalProductCode } = item;
+    result = await verify({ mapping, input: { reportedAt: candidate.reportedAt, unit, branch, regionalProductCode }, pilot: true });
+  } catch (error) {
+    const errorCode = /^[A-Z][A-Z0-9_]{1,63}$/.test(error?.code || '') ? error.code : 'ONELAKE_QUERY_FAILED';
+    return supply('error_de_consulta', { errorCode });
+  }
+  const query = { requestId: result.requestId, matches: result.matches.map(row => ({
+    recordId: row.recordId, enteredAt: row.enteredAt, reason: row.reason, action: row.action,
+  })) };
+  if (!result.requestId) return supply('consulta_sin_referencia', query);
+  if (result.status === 'registrado') {
+    const report = query.matches[0];
+    return { status: 'registrado', requestId: result.requestId, recordId: report.recordId,
+      enteredAt: toIso(fapReportTime(report.enteredAt)), report };
+  }
+  if (result.reason !== 'cobertura_de_bi_sin_confirmar') return supply(result.reason, query);
+  if (now.getTime() < end) return supply('ventana_abierta', query);
+  const certificate = coverage.find(row => row.type === candidate.type && row.unit === item.unit && row.branch === item.branch
+    && Date.parse(row.from) <= start && Date.parse(row.through) >= end
+    && Date.parse(row.through) <= window.unpublishedSince && Date.parse(row.through) <= now.getTime());
+  if (end >= window.unpublishedSince || !certificate) return supply('cobertura_de_bi_sin_confirmar', query);
+  return { status: 'omision_confirmada', flagId: pilotFlags[candidate.type], requestId: result.requestId, coverage: certificate };
+}
+
+export async function runFapPilot({ manifest, candidates, mappings, repository, adminId, now = new Date(),
+  verify = verifyAdvisorFapWindow, reportOnly = false }) {
+  const runId = randomUUID();
+  const window = fapPilotWindow(now);
+  const mappingById = new Map(mappings.map(row => [row.id, row]));
+  const scopesByCase = new Map(manifest.cases.map(row => [row.candidateId, row.scopes]));
+  if (manifest.cases.some(row => !candidates.some(candidate => candidate.id === row.candidateId))) {
+    throw new AppError(409, 'Un caso verificado ya no pertenece a la muestra vigente. Vuelve a descubrir los candidatos.', 'FAP_PILOT_SOURCE_CHANGED');
+  }
+  const planned = candidates.flatMap(candidate => (scopesByCase.get(candidate.id) || [null]).map(item => ({ candidate, item })));
+  if (planned.length > limit) throw new AppError(422, 'La corrida admite hasta 20 casos por producto.', 'FAP_PILOT_TOO_MANY_CASES');
+  const checks = [];
+  for (const { candidate, item } of planned) {
+    const mapping = mappingById.get(candidate.mappingId);
+    const decision = await verifyCase({ candidate, scope: item, mapping, coverage: manifest.coverage, window, now, verify });
+    checks.push({ candidate, item, decision });
+  }
+  const recordKey = ({ item, decision }) => JSON.stringify([item.unit, item.branch, decision.recordId]);
+  const assigned = new Map();
+  for (const check of checks.filter(row => row.decision.status === 'registrado')) {
+    const key = recordKey(check);
+    assigned.set(key, (assigned.get(key) || 0) + 1);
+  }
+  const rows = checks.map(({ candidate, item, decision }) => {
+    const outcome = decision.status === 'registrado' && assigned.get(recordKey({ item, decision })) > 1
+      ? supply('registro_coincide_con_varios_casos', { requestId: decision.requestId, recordId: decision.recordId })
+      : decision;
+    return { ...candidate, ...outcome, id: digest([candidate.id, item?.regionalProductCode ?? null]), candidateId: candidate.id,
+      checkedAt: now.toISOString(), deadline: toIso(Date.parse(candidate.reportedAt) + 48 * hour), runId, adminId, scope: item };
+  });
+  if (!reportOnly) await repository.save(rows);
+  const flags = { no_manejado: 0, agotado: 0 };
+  const pending = {};
+  let registered = 0;
+  for (const row of rows) {
+    if (row.status === 'registrado') registered++;
+    else if (row.status === 'omision_confirmada') flags[row.type]++;
+    else pending[row.reason] = (pending[row.reason] || 0) + 1;
+  }
+  return { runId, published: !reportOnly, casesReviewed: rows.length, registered, flags, pending, cases: rows };
+}
+
+export function presentFapPilot(rows, catalog) {
+  const resolved = new Set(rows.filter(row => row.scope).map(row => row.candidateId));
+  const cases = rows.filter(row => row.scope || !resolved.has(row.candidateId)).map(row => ({
+    id: row.id, type: row.type, flagId: row.flagId || null, status: row.status, reason: row.reason || null,
+    messageId: row.messageId, reportedAt: row.reportedAt, deadline: row.deadline, checkedAt: row.checkedAt,
+    productCode: row.scope?.regionalProductCode || null,
+    recordId: row.recordId || null, enteredAt: row.enteredAt || null, requestId: row.requestId || null,
+  }));
+  const flags = [...new Set(cases.filter(row => row.status === 'omision_confirmada').map(row => row.flagId))]
+    .map(id => ({ id, name: catalog.find(item => item.id === id)?.name || id }));
+  return { flags, cases };
+}
