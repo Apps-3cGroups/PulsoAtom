@@ -15,7 +15,7 @@ export function useApi(path, { timeoutMs, pollIntervalMs = 0, pollWhile } = {}) 
     return startApiQuery(path, { timeoutMs, pollIntervalMs, pollWhile, onLoading: setLoading, onError: setError,
       onData: value => { setData(value); setDataPath(path); } });
   }, [path, iteration, timeoutMs, pollIntervalMs, pollWhile]);
-  return { data, dataPath, loading, error, reload };
+  return { data, dataPath, loading, error, reload, setData };
 }
 export function useDebounced(value, delay = 250) {
   const [debounced, setDebounced] = useState(value);

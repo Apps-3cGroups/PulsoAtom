@@ -172,8 +172,8 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   });
   app.get(`${prefix}/access/grants`, requireAdmin, async (_req, res) => {
     if (!identity) throw new AppError(409, 'La identidad externa no está configurada.', 'INTEGRATION_PENDING');
-    const state = await store.read();
-    res.json({ items: state.users.filter(user => user.externalId && user.externalGrant).map(({ id, externalId, name, role, active }) => ({ id, externalId, name, role, active })) });
+    const users = store.readUsers ? await store.readUsers() : (await store.read()).users;
+    res.json({ items: users.filter(user => user.externalId && user.externalGrant).map(({ id, externalId, name, role, active }) => ({ id, externalId, name, role, active })) });
   });
   app.post(`${prefix}/access/lookup`, requireAdmin, async (req, res) => {
     if (!identity) throw new AppError(409, 'La identidad externa no está configurada.', 'INTEGRATION_PENDING');
@@ -188,7 +188,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     const source = await identity.byId(input.externalId);
     if (!source?.active) throw new AppError(422, 'El usuario de origen no está activo.', 'SOURCE_ACCOUNT_BLOCKED');
     if (source.sourceRoles.includes('super_admin')) throw new AppError(409, 'El superadministrador de origen ya tiene acceso administrativo.', 'SOURCE_ADMIN');
-    const grant = await store.transaction(state => {
+    const grant = await authenticationTransaction(state => {
       const id = externalUserId(source.id);
       let user = state.users.find(item => item.id === id);
       if (!user) { user = { id, externalId: source.id, email: `${id.replace(':', '-')}@pulso.local`, createdAt: new Date().toISOString() }; state.users.push(user); }
@@ -201,7 +201,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     if (!identity) throw new AppError(409, 'La identidad externa no está configurada.', 'INTEGRATION_PENDING');
     const input = z.object({ role: z.enum(['admin', 'supervisor']).optional(), active: z.boolean().optional() }).strict().refine(value => value.role !== undefined || value.active !== undefined).parse(req.body);
     if (req.params.id === req.user.id && (input.active === false || input.role === 'supervisor')) throw new AppError(409, 'No puedes retirar tu propio acceso administrativo.', 'SELF_ACCESS');
-    const grant = await store.transaction(state => {
+    const grant = await authenticationTransaction(state => {
       const user = state.users.find(item => item.id === req.params.id && item.externalGrant);
       if (!user) throw new AppError(404, 'Acceso no encontrado.', 'NOT_FOUND');
       Object.assign(user, input, { updatedBy: req.user.id, updatedAt: new Date().toISOString() });
