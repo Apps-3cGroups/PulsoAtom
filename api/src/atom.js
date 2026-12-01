@@ -154,6 +154,17 @@ export class AtomReader {
       ORDER BY p.NombrePais`);
     return rows.filter(row => /^[A-Z]{2}$/.test(row.iso2 || '')).map(row => ({ code: row.iso2, name: row.name, sourceCode: Number(row.code) }));
   }
+  async readAdvisorDirectory(advisorId) {
+    const { agents: a, conversations: c, countries: p } = this.tables;
+    const where = advisorId === undefined ? '' : 'WHERE a.IdAsesor = ?';
+    const [rows] = await this.pool.execute(`SELECT CAST(a.IdAsesor AS CHAR) AS id, a.Nombre AS name, a.IsActivo AS active,
+      GROUP_CONCAT(DISTINCT p.ISO_Code2 ORDER BY p.ISO_Code2) AS countries
+      FROM ${a} a LEFT JOIN ${c} c ON c.IdAsesorActual = a.IdAsesor
+      LEFT JOIN ${p} p ON p.CodigoPais = c.CodigoPais
+      ${where} GROUP BY a.IdAsesor, a.Nombre, a.IsActivo ORDER BY a.Nombre, a.IdAsesor`,
+    advisorId === undefined ? [] : [advisorId]);
+    return rows.map(row => ({ id: row.id, name: row.name, active: !!row.active, countries: row.countries?.split(',') ?? [] }));
+  }
   async readAutomationSource({ date, timezone }) {
     const { conversations: c, documents: d, countries: p, batches: b, events: e } = this.tables;
     const { start, end } = zonedDayBounds(date, timezone);

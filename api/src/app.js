@@ -1,4 +1,5 @@
 import { mountAutomationRoutes } from './automation-routes.js';
+import { mountAdvisorMappingRoutes } from './advisor-mapping-routes.js';
 import { applyReviewSelection, publicReviewSelection } from './review-selection.js';
 import { sendNavigationJson } from './navigation-response.js';
 import { activeReason, publicOneOffRuns } from './one-off-evaluations.js';
@@ -162,6 +163,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   app.use(prefix, requireUser);
   mountModelRoutes(app, prefix, { store, registry, config, requireAdmin, readHistory, reviewHistory, ...modelServices });
   mountTdRoutes(app, prefix, requireAdmin, { enabled: !config.demo, ...tdServices });
+  mountAdvisorMappingRoutes(app, prefix, { store, requireAdmin, config });
   app.get(`${prefix}/access/appearance`, requireAdmin, async (_req, res) => {
     res.json({ appearance: appearanceSettings(await readSettings()) });
   });

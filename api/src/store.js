@@ -8,6 +8,7 @@ import { migrateCatalogV5 } from './catalog-v5.js';
 import { enableNavigationSummaryCache } from './navigation-cache.js';
 import { navigationSummaryProjection, decodeNavigationSummary } from './navigation-projection.js';
 import { requireReviewSelection, applyReviewSelection } from './review-selection.js';
+import { AdvisorMappingStore } from './advisor-mapping-store.js';
 
 export class DemoStore {
   constructor(filename) { this.filename = filename; this.queue = Promise.resolve(); }
@@ -109,7 +110,10 @@ function emptyState() {
   return state;
 }
 export class MysqlStore {
-  constructor(options) { this.pool = mysql.createPool(options); }
+  constructor(options) {
+    this.pool = mysql.createPool(options);
+    this.advisorMappings = new AdvisorMappingStore(this.pool);
+  }
   async readSettings() {
     const [rows] = await this.pool.execute("SELECT payload FROM portal_settings WHERE id = 'settings'");
     return rows[0] ? decode(rows[0].payload) : {};
@@ -390,6 +394,8 @@ export class MysqlStore {
 
 export class AtomHistoryStore {
   constructor(base, reader) { this.base = base; this.reader = reader; }
+  get advisorMappings() { return this.base.advisorMappings; }
+  async readAtomAdvisors(id) { return this.reader.readAdvisorDirectory(id); }
   async read() { return this.base.read(); }
   async readSettings() { return this.base.readSettings ? this.base.readSettings() : (await this.base.read()).settings || {}; }
   async settingsTransaction(fn) { return this.base.settingsTransaction ? this.base.settingsTransaction(fn) : this.base.transaction(state => fn(state.settings ||= {})); }
