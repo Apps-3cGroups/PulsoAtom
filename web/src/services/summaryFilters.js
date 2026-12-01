@@ -16,6 +16,20 @@ export function cleanOverviewParams(params) {
   ['country', 'variable', 'pending', 'classification', 'agreement'].forEach(key => next.delete(key));
   return next;
 }
+const retiredMeetingRanges = { '2026-11-04': '2026-11-06', '2026-11-17': '2026-11-19' };
+export function cleanSummaryParams(params) {
+  const next = cleanOverviewParams(params);
+  const selection = next.get('reviewSelection');
+  // Earlier summaries materialized the meeting dates in the URL, even when
+  // changing another filter removed the meeting identifier.
+  const retiredRange = selection === 'all' && retiredMeetingRanges[next.get('from')] === next.get('to');
+  if (next.has('meetingPeriod') || retiredRange || selection && selection !== 'all') {
+    next.delete('from');
+    next.delete('to');
+  }
+  ['meetingPeriod', 'reviewSelection', 'completion'].forEach(key => next.delete(key));
+  return next;
+}
 export function hasModelCoverage(conversation) {
   return typeof conversation.bothModelsComplete === 'boolean';
 }
