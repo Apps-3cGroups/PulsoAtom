@@ -70,6 +70,7 @@ test('el catálogo requiere rol de administración para listar, buscar y escribi
   await request(app).get(base + path).expect(401);
   await supervisor.get(base + path).expect(403);
   await supervisor.get(`${base}${path}/atom-advisors`).expect(403);
+  await supervisor.get(`${base}${path}/${identifier}/fap-shortages?date=2026-11-30`).expect(403);
   await supervisor.post(base + path).send(createBody).expect(403);
   await supervisor.patch(`${base}${path}/${identifier}`).send({ active: true, expectedVersion: 1 }).expect(403);
 });

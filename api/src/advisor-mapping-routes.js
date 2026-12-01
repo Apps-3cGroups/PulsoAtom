@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AppError } from './errors.js';
+import { fapShortagesQuery, readAdvisorFapShortages } from './services/advisor-fap-shortages.js';
 
 const code = z.string().trim().min(1).max(128).regex(/^[^\p{Cc}]+$/u);
 const details = z.object({
@@ -15,7 +16,7 @@ const edit = z.union([
 ]);
 const mappingId = z.string().uuid();
 
-export function mountAdvisorMappingRoutes(app, prefix, { store, requireAdmin, config }) {
+export function mountAdvisorMappingRoutes(app, prefix, { store, requireAdmin, config, readFap = readAdvisorFapShortages }) {
   const path = `${prefix}/advisor-mappings`;
   const repository = () => {
     if (config.demo || !store.advisorMappings || !store.readAtomAdvisors) {
@@ -39,6 +40,18 @@ export function mountAdvisorMappingRoutes(app, prefix, { store, requireAdmin, co
   app.get(`${path}/atom-advisors`, requireAdmin, async (_req, res) => {
     repository();
     res.set('Cache-Control', 'no-store').json({ items: await store.readAtomAdvisors() });
+  });
+  app.get(`${path}/:id/fap-shortages`, requireAdmin, async (req, res) => {
+    const mappings = repository();
+    const id = mappingId.parse(req.params.id);
+    const query = fapShortagesQuery.parse(req.query);
+    const mapping = await mappings.find(id);
+    if (!mapping) throw new AppError(404, 'No se encontró el vínculo de asesor.', 'NOT_FOUND');
+    if (!mapping.active || !mapping.atomAdvisorId) {
+      throw new AppError(409, 'Activa el vínculo de asesor antes de consultar FA Procesos.', 'ADVISOR_MAPPING_INACTIVE');
+    }
+    const result = await readFap({ mapping, ...query });
+    res.set('Cache-Control', 'no-store').json(result);
   });
   app.post(path, requireAdmin, async (req, res) => {
     const mappings = repository();

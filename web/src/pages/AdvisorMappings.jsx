@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Alert, App, Button, Form, Input, Modal, Popconfirm, Space, Table, Tag } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import Select from '../components/Select';
+import AdvisorFapShortages from '../components/AdvisorFapShortages';
 import { EmptyState, ErrorState, LoadingState, PageHeading } from '../components/common';
 import { useApi, usePortal } from '../hooks';
 import { api } from '../services/api';
@@ -51,6 +52,7 @@ export default function AdvisorMappings() {
   const { message } = App.useApp();
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState(null);
+  const [consulting, setConsulting] = useState(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState(null);
   const [listError, setListError] = useState(null);
@@ -117,6 +119,7 @@ export default function AdvisorMappings() {
         { title: 'Estado', render: (_, item) => item.active ? <Tag color="green">Activo</Tag> : item.atomAdvisorId ? <Tag>Inactivo</Tag> : <Tag color="orange">Pendiente</Tag> },
         { title: 'Acciones', render: (_, item) => <Space wrap>
           <Button size="small" disabled={saving} onClick={() => open(item)}>Editar</Button>
+          <Button size="small" disabled={saving || !item.active} onClick={() => setConsulting(item)}>Consultar FAP</Button>
           {item.active
             ? <Popconfirm title="¿Inactivar este vínculo?" okText="Inactivar" cancelText="Cancelar" onConfirm={() => setActive(item, false)}>
               <Button size="small" danger disabled={saving}>Inactivar</Button>
@@ -129,5 +132,6 @@ export default function AdvisorMappings() {
     {editing && <AdvisorMappingForm item={editing} countries={countries} saving={saving} onSave={saveForm}
       onCancel={() => { if (!saving) setEditing(null); }}
       onRefresh={refresh} error={formError} />}
+    {consulting && <AdvisorFapShortages advisor={consulting} timezone={bootstrap.timezone} onClose={() => setConsulting(null)} />}
   </div>;
 }

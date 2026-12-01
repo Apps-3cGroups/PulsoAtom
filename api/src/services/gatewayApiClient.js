@@ -12,7 +12,9 @@ const safeBaseUrl = value => {
     return parsed.toString().replace(/\/$/, '');
   } catch { return null; }
 };
-const httpError = (status, operation) => new AppError(502,
+const httpError = (status, operation) => operation === 'POST /query'
+  ? new AppError(502, `El Gateway rechazó la consulta de OneLake (HTTP ${status}).`, 'ONELAKE_QUERY_FAILED', { upstreamStatus: status })
+  : new AppError(502,
   `El Gateway rechazó la solicitud al modelo local (HTTP ${status}).`,
   status === 501 && operation === 'POST /v1/systemone' ? 'AI_CONFIGURATION'
     : [408, 429].includes(status) || status >= 500 ? 'AI_TRANSIENT' : 'AI_CONFIGURATION', { upstreamStatus: status });
@@ -113,7 +115,8 @@ export class GatewayApiClient {
     return catalog;
   }
   async invoke({ toolKey, method, path, query = {}, body = null, operation = 'evaluacion-calidad' } = {}) {
-    if (!keyPattern.test(toolKey || '') || !allowedOperations.has(`${method} ${path}`)
+    const operationAllowed = toolKey === 'onelake' ? method === 'POST' && path === '/query' : allowedOperations.has(`${method} ${path}`);
+    if (!keyPattern.test(toolKey || '') || !operationAllowed
       || !keyPattern.test(operation || '') || !query || typeof query !== 'object' || Array.isArray(query)) {
       throw new AppError(422, 'La operación solicitada al Gateway no está admitida por Pulso.', 'AI_CONFIGURATION');
     }
