@@ -43,7 +43,7 @@ test('el catálogo permite agregar un alias, vincularlo por ID y activar o inact
     const { AdvisorMappings, PortalContext } = await import(pathToFileURL(entry).href);
     const { document } = dom.window;
     let item;
-    let reads = 0, fapRequests = 0;
+    let reads = 0, fapRequests = 0, windowRequests = 0;
     globalThis.fetch = async (url, { method, body }) => {
       const path = new URL(url, 'http://localhost').pathname;
       if (method === 'GET' && path.endsWith('/atom-advisors')) {
@@ -55,6 +55,14 @@ test('el catálogo permite agregar un alias, vincularlo por ID y activar o inact
         return Response.json({ date: '2026-11-30', matchBy: 'alias', requestId: 'fap-test', observedFaUserKey: '0009', items: [
           { recordId: '009', enteredAt: '2026-11-30T08:00:00', unit: 'FA', branch: '003', product: 'Producto sintético', regionalProductCode: '002', reason: 'Razón de prueba' },
         ] });
+      }
+      if (method === 'GET' && path.endsWith('/mapping/fap-shortage-window')) {
+        windowRequests += 1;
+        const { reportedAt, ...scope } = Object.fromEntries(new URL(url, 'http://localhost').searchParams);
+        assert.match(reportedAt, /^2026-11-28T08:02:01(?:\.000)?-06:00$/);
+        assert.deepEqual(scope, { unit: 'FA', branch: '003', regionalProductCode: '002' });
+        return Response.json({ status: 'pendiente', reason: 'cobertura_de_bi_sin_confirmar', matches: [],
+          from: '2026-11-28T14:02:01.000Z', through: '2026-11-30T14:02:01.000Z', requestId: 'fap-window-test' });
       }
       if (method === 'GET') { reads += 1; return Response.json({ items: [] }); }
       const fields = JSON.parse(body);
@@ -106,6 +114,24 @@ test('el catálogo permite agregar un alias, vincularlo por ID y activar o inact
     const report = [...document.querySelectorAll('.ant-modal')].find(el => el.textContent.includes('Faltantes en FA Procesos'));
     assert.match(report.textContent, /Clave de FA observada · 0009/);
     assert.match(report.textContent, /Producto sintético/);
+    await click([...report.querySelectorAll('[role=tab]')].find(tab => tab.textContent === 'Verificar 48 horas'));
+    const fill = async (label, value) => {
+      const field = [...report.querySelectorAll('label')].find(element => element.textContent === label);
+      assert.ok(field, label);
+      const fieldInput = document.getElementById(field.htmlFor);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(fieldInput, value);
+        fieldInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      });
+    };
+    await fill('Fecha y hora del mensaje', '2026-11-28T08:02:01');
+    await fill('Unidad de negocio', 'FA');
+    await fill('Sucursal', '003');
+    await fill('Código regional de producto', '002');
+    await click(button('Verificar en OneLake', report));
+    assert.match(report.textContent, /Verificación pendiente/);
+    assert.match(report.textContent, /fap-window-test/);
+    assert.equal(windowRequests, 1);
     await click(button('Cerrar', report));
     assert.equal(fapRequests, 1);
     await click(button('Inactivar', tbody()));
