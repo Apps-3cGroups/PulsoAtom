@@ -8,6 +8,8 @@ import { sourceFingerprint } from '../src/evaluation-context.js';
 import { FapShortagePilotStore } from '../src/fap-shortage-pilot-store.js';
 import { discoverFapPilot, fapPilotManifest, pilotFlags, presentFapPilot, runFapPilot } from '../src/fap-shortage-pilot.js';
 import { verifyAdvisorFapWindow } from '../src/services/advisor-fap-shortages.js';
+import { mountFapConversationRoutes } from '../src/fap-conversation-routes.js';
+import express from 'express';
 
 const now = new Date('2026-12-01T20:00:00Z');
 const reportedAt = '2026-11-28T19:10:38.000Z';
@@ -71,6 +73,76 @@ test('descubre candidatos por autor del evento y deduplica los modelos y cohorte
   assert.equal(duplicate, undefined);
   assert.equal(found.atomAdvisorId, '7');
   assert.deepEqual(found.evaluationIds, ['clef', 'gemma']);
+});
+
+test('descubrir desde el detalle lee solo la conversación y permite verificar un registro antes del cierre de la ventana', async () => {
+  const checkedAt = new Date('2026-11-28T20:00:00Z');
+  const reader = {
+    async readFapPilotEvents(advisors, window) {
+      assert.deepEqual(advisors, ['7']);
+      assert.deepEqual(window, { conversationIds: [conversation.id] });
+      return [event];
+    },
+    async read({ conversationIds }) {
+      assert.deepEqual(conversationIds, [conversation.id]);
+      return { conversations: [conversation] };
+    },
+  };
+  const [item] = await discoverFapPilot({
+    conversationId: conversation.id, mappings: [mapping], reader, now: checkedAt,
+    repository: { async readHits() { return [{ ...event, sourceHash: hash, evaluationId: 'clef', variableId: 'faltante_agotado' }]; } },
+  });
+  assert.equal(item.messageId, event.messageId);
+  assert.equal(item.faUsername, mapping.faUsername);
+});
+
+test('desde la conversación solo un administrador puede consultar y guardar el resultado del candidato vigente', async () => {
+  const app = express();
+  app.use(express.json());
+  const now = Date.now();
+  const start = new Date(now - 72 * 3600000).toISOString();
+  const end = new Date(now - 24 * 3600000).toISOString();
+  const current = { ...candidate, reportedAt: start, faUsername: mapping.faUsername };
+  const writes = [];
+  let consulted = 0;
+  const store = {
+    async readFapConversationCandidates(conversationId) {
+      assert.equal(conversationId, '123');
+      return { candidates: [current], mappings: [mapping] };
+    },
+    fapShortagePilot: { async save(rows) { writes.push(...rows); } },
+  };
+  mountFapConversationRoutes(app, '/api', { store, config: { demo: false },
+    requireAdmin(req, res, next) {
+      if (req.get('x-test-admin') !== 'admin') return res.sendStatus(403);
+      req.user = { id: 'admin-test' }; next();
+    },
+    async verify({ mapping: resolved, input, pilot }) {
+      consulted++;
+      assert.equal(resolved.faUsername, mapping.faUsername);
+      assert.equal(pilot, true);
+      assert.deepEqual(input, { reportedAt: start, unit: 'FA', branch: undefined, regionalProductCode: '004' });
+      return { status: 'pendiente', reason: 'cobertura_de_bi_sin_confirmar', matches: [], requestId: 'req-fap' };
+    },
+  });
+  app.use((error, _req, res, _next) => res.status(error.status || 422).json({ error: error.code }));
+  const route = '/api/conversations/123/fap-shortages';
+  const input = { candidateId: current.id, unit: 'FA', regionalProductCode: '004' };
+  const authorized = req => req.set('x-test-admin', 'admin');
+  await request(app).get(route).expect(403);
+  await request(app).post(route).send(input).expect(403);
+  const result = await authorized(request(app).get(route)).expect('Cache-Control', 'no-store').expect(200);
+  assert.deepEqual(result.body.items, [{ id: current.id, type: 'agotado', messageId: '321', reportedAt: start, faUsername: mapping.faUsername }]);
+  await authorized(request(app).post(route)).send({ ...input, reportedAt: end }).expect(422);
+  await authorized(request(app).post(route)).send({ ...input, candidateId: '2'.repeat(64) }).expect(409);
+  assert.equal(consulted, 0);
+  await authorized(request(app).post(route)).send(input).expect(204);
+  assert.equal(writes[0].status, 'pendiente');
+  assert.equal(writes[0].requestId, 'req-fap');
+  await authorized(request(app).post(route)).send({ ...input, coverage: { from: start, through: end, reference: 'BI-123-CERTIFICADO' } }).expect(204);
+  assert.equal(writes[1].flagId, pilotFlags.agotado);
+  assert.equal(writes[1].adminId, 'admin-test');
+  assert.equal(writes[0].id, writes[1].id);
 });
 
 test('localiza registros tanto al inicio como al límite exacto y respeta zona y código con ceros', async () => {

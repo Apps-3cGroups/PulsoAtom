@@ -10,6 +10,7 @@ import { navigationSummaryProjection, decodeNavigationSummary } from './navigati
 import { requireReviewSelection, applyReviewSelection } from './review-selection.js';
 import { AdvisorMappingStore } from './advisor-mapping-store.js';
 import { FapShortagePilotStore } from './fap-shortage-pilot-store.js';
+import { discoverFapPilot } from './fap-shortage-pilot.js';
 
 export class DemoStore {
   constructor(filename) { this.filename = filename; this.queue = Promise.resolve(); }
@@ -398,6 +399,11 @@ export class AtomHistoryStore {
   constructor(base, reader) { this.base = base; this.reader = reader; }
   get advisorMappings() { return this.base.advisorMappings; }
   get fapShortagePilot() { return this.base.fapShortagePilot; }
+  async readFapConversationCandidates(conversationId, now) {
+    const mappings = (await this.advisorMappings.list()).filter(row => row.active && row.country === 'HN' && row.atomAdvisorId);
+    const candidates = await discoverFapPilot({ mappings, reader: this.reader, repository: this.fapShortagePilot, now, conversationId });
+    return { candidates: candidates.filter(candidate => candidate.evaluationIds.length > 0), mappings };
+  }
   async readAtomAdvisors(id) { return this.reader.readAdvisorDirectory(id); }
   async read() { return this.base.read(); }
   async readSettings() { return this.base.readSettings ? this.base.readSettings() : (await this.base.read()).settings || {}; }

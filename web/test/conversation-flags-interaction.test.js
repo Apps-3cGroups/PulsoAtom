@@ -8,7 +8,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-let dom, h, act, createRoot, createMemoryRouter, RouterProvider, ConfigProvider, Conversation, PortalContext, root, router, conversation;
+let dom, h, act, createRoot, createMemoryRouter, RouterProvider, ConfigProvider, Conversation, PortalContext, root, router, conversation, fapRequest;
 const originalFetch = globalThis.fetch;
 const scrolls = [];
 before(async () => {
@@ -38,14 +38,15 @@ before(async () => {
     await writeFile(file, result.outputFiles[0].text);
     ({ Conversation, PortalContext } = await import(pathToFileURL(file).href));
   } finally { await rm(folder, { recursive: true, force: true }); }
-  globalThis.fetch = async input => {
+  globalThis.fetch = async (input, options) => {
     assert.match(String(input), /\/conversations\/synthetic/);
+    if (String(input).endsWith('/fap-shortages')) return fapRequest(options);
     return new Response(JSON.stringify({ conversation }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   };
 });
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
-  router?.dispose(); root = null; router = null; scrolls.length = 0;
+  router?.dispose(); root = null; router = null; scrolls.length = 0; fapRequest = null;
 });
 after(() => { globalThis.fetch = originalFetch; dom?.window.close(); });
 
@@ -70,12 +71,12 @@ function fixture(historical) {
     variables, messages, evaluated: true, evaluationStatus: 'evaluated', sourceChanged: historical, historicalFlagsAvailable: historical,
     evaluation: { sourceChanged: historical, evaluatedCount: 2, modelReviews: [] } };
 }
-async function render(value) {
+async function render(value, role = 'supervisor') {
   conversation = value;
   router = createMemoryRouter([{ path: '/conversacion/:id', element: h(Conversation) }], { initialEntries: ['/conversacion/synthetic'] });
   root = createRoot(document.querySelector('#test'));
   await act(async () => root.render(h(ConfigProvider, { theme: { token: { motion: false } } },
-    h(PortalContext.Provider, { value: { bootstrap: { timezone: 'America/Tegucigalpa' }, user: { role: 'supervisor' } } }, h(RouterProvider, { router })))));
+    h(PortalContext.Provider, { value: { bootstrap: { timezone: 'America/Tegucigalpa' }, user: { role } } }, h(RouterProvider, { router })))));
 }
 async function click(element) {
   assert.ok(element, 'Expected actionable element');
@@ -150,4 +151,39 @@ test('el piloto muestra una alerta por tipo y enlaza el mensaje de Atom', async 
   assert.match(card.textContent, /fap-query-test/);
   await click([...card.querySelectorAll('button')].find(element => element.textContent === 'Ver mensaje de Atom'));
   assert.deepEqual(highlighted(), ['two']);
+});
+
+test('un administrador verifica el faltante y lee el resultado desde el mismo detalle', async () => {
+  const value = fixture(false);
+  value.fapShortagePilot = { flags: [], cases: [] };
+  let saved;
+  fapRequest = ({ method, body }) => {
+    if (method === 'GET') return Response.json({ items: [{ id: 'candidate', type: 'agotado', messageId: 'two',
+      reportedAt: value.messages[1].timestamp, faUsername: 'TEST.USER' }] });
+    assert.equal(method, 'POST');
+    saved = JSON.parse(body);
+    value.fapShortagePilot.cases.push({ id: 'saved', type: 'agotado', status: 'pendiente', messageId: 'two',
+      deadline: '2026-11-20T15:00:00Z', requestId: 'request-hn', productCode: '004', reason: 'cobertura_de_bi_sin_confirmar' });
+    return new Response(null, { status: 204 });
+  };
+  await render(value, 'admin');
+  await click([...document.querySelectorAll('button')].find(element => element.textContent === 'Validar faltante'));
+  const modal = document.querySelector('.ant-modal');
+  assert.match(modal.textContent, /TEST.USER/);
+  assert.match(modal.textContent, /Segundo mensaje original/);
+  const fill = async (label, text) => {
+    const field = [...modal.querySelectorAll('label')].find(element => element.textContent === label);
+    assert.ok(field, label);
+    const input = document.getElementById(field.htmlFor);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, text);
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+  };
+  await fill('Unidad de negocio', 'FA');
+  await fill('Código regional de producto', '004');
+  await click([...modal.querySelectorAll('button')].find(element => element.textContent === 'Verificar y guardar'));
+  assert.deepEqual(saved, { candidateId: 'candidate', unit: 'FA', regionalProductCode: '004' });
+  assert.match(document.querySelector('.ant-card.detail-alert').textContent, /Producto agotado · Pendiente/);
+  assert.match(document.querySelector('.ant-card.detail-alert').textContent, /request-hn/);
 });

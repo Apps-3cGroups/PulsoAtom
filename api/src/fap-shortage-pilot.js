@@ -29,6 +29,12 @@ const scope = fapPilotShortageWindow.omit({ reportedAt: true }).extend({
 const coverage = z.object({
   unit: fapPilotShortageWindow.shape.unit, branch: fapPilotShortageWindow.shape.branch, type, from: iso, through: iso, reference,
 }).strict().refine(row => Date.parse(row.from) <= Date.parse(row.through));
+export const conversationFapInput = fapPilotShortageWindow.omit({ reportedAt: true }).extend({
+  candidateId: hash,
+  coverage: z.object({ from: iso, through: iso, reference }).strict()
+    .refine(row => Date.parse(row.from) <= Date.parse(row.through), 'El inicio debe ser anterior al fin.').optional(),
+});
+export const fapConversationId = id;
 export const fapPilotManifest = z.object({
   advisorMappingIds: z.array(z.string().uuid()).min(1).max(3).refine(ids => uniqueBy(ids, value => value)),
   priority: z.array(candidateSelector).max(limit).default([]),
@@ -51,18 +57,19 @@ export function fapPilotWindow(now) {
   return { from: new Date(unpublishedSince - 7 * 24 * hour), unpublishedSince };
 }
 
-export async function discoverFapPilot({ manifest, mappings, reader, repository, now }) {
+export async function discoverFapPilot({ manifest, mappings, reader, repository, now, conversationId }) {
   const window = fapPilotWindow(now);
   const mappingByAuthor = new Map(mappings.map(mapping => [String(mapping.atomAdvisorId), mapping]));
   const advisorIds = [...mappingByAuthor.keys()];
   const latestMatureStart = new Date(now.getTime() - 48 * hour);
-  const preferred = new Set(manifest.priority.map(caseKey));
-  const preferredIds = [...new Set(manifest.priority.map(row => row.conversationId))];
-  const [recent, selected] = await Promise.all([
+  const priorities = manifest?.priority || [];
+  const preferred = new Set(priorities.map(caseKey));
+  const preferredIds = [...new Set(priorities.map(row => row.conversationId))];
+  const eventBatches = conversationId ? [await reader.readFapPilotEvents(advisorIds, { conversationIds: [conversationId] })] : await Promise.all([
     reader.readFapPilotEvents(advisorIds, { from: window.from, through: latestMatureStart }),
     reader.readFapPilotEvents(advisorIds, { conversationIds: preferredIds }),
   ]);
-  const events = new Map([...recent, ...selected].filter(row => row.reportedAt).map(row => [eventKey(row), row]));
+  const events = new Map(eventBatches.flat().filter(row => row.reportedAt).map(row => [eventKey(row), row]));
   const hits = await repository.readHits([...new Set([...events.values()].map(row => row.conversationId))], Object.keys(baseFlags));
   const groups = new Map();
   for (const hit of hits) {
@@ -72,7 +79,7 @@ export async function discoverFapPilot({ manifest, mappings, reader, repository,
     const item = { ...event, type: shortage };
     const key = caseKey(item);
     const reportedAt = Date.parse(item.reportedAt);
-    if (!preferred.has(key) && (reportedAt < window.from.getTime() || reportedAt > latestMatureStart.getTime())) continue;
+    if (!conversationId && !preferred.has(key) && (reportedAt < window.from.getTime() || reportedAt > latestMatureStart.getTime())) continue;
     if (!groups.has(key)) groups.set(key, { ...item, hits: [] });
     groups.get(key).hits.push(hit);
   }
