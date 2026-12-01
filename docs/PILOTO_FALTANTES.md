@@ -2,9 +2,9 @@
 
 ## Desde el detalle de la conversación
 
-En una conversación evaluada, abre **Verificación de faltantes en FA Procesos → Validar faltante** con una cuenta administradora. Pulso usa el mensaje detectado y el usuario de FA vinculado a quien lo escribió. Ingresa la unidad y el código regional del producto. La sucursal es opcional para consultar toda la unidad. **Verificar y guardar** muestra el estado y la evidencia en el mismo detalle.
+En una conversación evaluada, abre **Verificación de faltantes en FA Procesos → Validar faltante** con una cuenta administradora. Pulso usa el mensaje detectado y el usuario de FA vinculado a quien lo escribió. Ingresa la unidad y el nombre del producto y pulsa **Buscar en OneLake**. La sucursal es opcional para consultar toda la unidad. La búsqueda compara el nombre con las descripciones de los registros del asesor dentro de las 48 horas, ignorando tildes y tolerando errores leves. Escoge el registro que corresponde a la presentación y pulsa **Verificar y guardar**. El estado y la evidencia aparecen en el mismo detalle.
 
-Adjunta fechas y referencia de BI solo si hay una confirmación de cobertura completa para el alcance consultado. Pulso guarda como pendiente una búsqueda vacía con cobertura sin certificar y marca la omisión correspondiente si la consulta y la cobertura verifican las 48 horas.
+Una búsqueda por nombre sin coincidencias queda pendiente. Si tienes el código regional exacto, elige **Código regional**. Adjunta fechas y referencia de BI cuando confirme la cobertura completa del alcance. Pulso marca la omisión si verifica las 48 horas con el código exacto y la cobertura certificada.
 
 ## Corridas por lote
 

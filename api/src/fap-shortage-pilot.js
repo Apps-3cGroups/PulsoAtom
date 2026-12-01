@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AppError } from './errors.js';
 import { digest, sourceFingerprint } from './evaluation-context.js';
-import { fapPilotShortageWindow, fapReportTime, verifyAdvisorFapWindow } from './services/advisor-fap-shortages.js';
+import { fapNameWindow, fapPilotShortageWindow, fapReportTime, verifyAdvisorFapWindow } from './services/advisor-fap-shortages.js';
+import { normalizeFapProductName } from './services/fap-product-name.js';
 
 export const pilotFlags = Object.freeze({
   no_manejado: 'asistente_no_registro_faltante_no_manejado',
@@ -29,11 +30,16 @@ const scope = fapPilotShortageWindow.omit({ reportedAt: true }).extend({
 const coverage = z.object({
   unit: fapPilotShortageWindow.shape.unit, branch: fapPilotShortageWindow.shape.branch, type, from: iso, through: iso, reference,
 }).strict().refine(row => Date.parse(row.from) <= Date.parse(row.through));
-export const conversationFapInput = fapPilotShortageWindow.omit({ reportedAt: true }).extend({
+const conversationFapCodeInput = fapPilotShortageWindow.omit({ reportedAt: true }).extend({
   candidateId: hash,
   coverage: z.object({ from: iso, through: iso, reference }).strict()
     .refine(row => Date.parse(row.from) <= Date.parse(row.through), 'El inicio debe ser anterior al fin.').optional(),
 });
+export const conversationFapNameInput = fapNameWindow.omit({ reportedAt: true }).extend({ candidateId: hash });
+export const conversationFapInput = z.union([
+  conversationFapCodeInput,
+  conversationFapNameInput.extend({ matchId: hash.optional() }),
+]);
 export const fapConversationId = id;
 export const fapPilotManifest = z.object({
   advisorMappingIds: z.array(z.string().uuid()).min(1).max(3).refine(ids => uniqueBy(ids, value => value)),
@@ -166,7 +172,9 @@ export async function runFapPilot({ manifest, candidates, mappings, repository, 
     const outcome = decision.status === 'registrado' && assigned.get(recordKey({ item, decision })) > 1
       ? supply('registro_coincide_con_varios_casos', { requestId: decision.requestId, recordId: decision.recordId })
       : decision;
-    return { ...candidate, ...outcome, id: digest([candidate.id, item?.regionalProductCode ?? null]), candidateId: candidate.id,
+    const productIdentity = item?.regionalProductCode
+      ?? (item?.productLookup ? ['name', normalizeFapProductName(item.productLookup)] : null);
+    return { ...candidate, ...outcome, id: digest([candidate.id, productIdentity]), candidateId: candidate.id,
       checkedAt: now.toISOString(), deadline: toIso(Date.parse(candidate.reportedAt) + 48 * hour),
       runId, adminId, scope: item, faUsername: mappingById.get(candidate.mappingId)?.faUsername };
   });
@@ -184,10 +192,15 @@ export async function runFapPilot({ manifest, candidates, mappings, repository, 
 
 export function presentFapPilot(rows, catalog) {
   const resolved = new Set(rows.filter(row => row.scope).map(row => row.candidateId));
-  const cases = rows.filter(row => row.scope || !resolved.has(row.candidateId)).map(row => ({
+  const nameKey = row => JSON.stringify([row.candidateId, normalizeFapProductName(row.scope?.productLookup)]);
+  const registeredNames = new Set(rows.filter(row => row.status === 'registrado' && row.scope?.productLookup).map(nameKey));
+  const visible = rows.filter(row => (row.scope || !resolved.has(row.candidateId))
+    && !(row.status === 'pendiente' && !row.scope?.regionalProductCode && row.scope?.productLookup && registeredNames.has(nameKey(row))));
+  const cases = visible.map(row => ({
     id: row.id, type: row.type, flagId: row.flagId || null, status: row.status, reason: row.reason || null,
     messageId: row.messageId, reportedAt: row.reportedAt, deadline: row.deadline, checkedAt: row.checkedAt,
     productCode: row.scope?.regionalProductCode || null,
+    productName: row.scope?.productName || row.scope?.productLookup || null,
     recordId: row.recordId || null, branch: row.report?.branch || row.scope?.branch || null,
     enteredAt: row.enteredAt || null, requestId: row.requestId || null,
   }));
