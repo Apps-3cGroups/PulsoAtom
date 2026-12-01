@@ -133,3 +133,21 @@ test('altered or missing historical evidence opens the saved review without high
   assert.equal(document.querySelectorAll('.ant-drawer button.evidence-quote').length, 0);
   assert.match(document.querySelector('.ant-drawer .conversation-flag-details').textContent, /Primer mensaje original/);
 });
+
+test('el piloto muestra una alerta por tipo y enlaza el mensaje de Atom', async () => {
+  const value = fixture(false);
+  const flagged = { type: 'agotado', status: 'omision_confirmada', messageId: 'two',
+    deadline: '2026-11-20T15:00:00Z', requestId: 'fap-query-test' };
+  value.fapShortagePilot = {
+    flags: [{ id: 'asistente_no_registro_faltante_agotado', name: 'No registró el producto agotado' }],
+    cases: [{ ...flagged, id: 'case1', productCode: '004' }, { ...flagged, id: 'case2', productCode: '005' },
+      { ...flagged, id: 'case3', type: 'no_manejado', status: 'pendiente', reason: 'cobertura_de_bi_sin_confirmar' }],
+  };
+  await render(value);
+  const card = [...document.querySelectorAll('.ant-card')].find(node => node.textContent.includes('Verificación de faltantes en FA Procesos'));
+  assert.deepEqual([...card.querySelectorAll('.ant-tag')].map(node => node.textContent), ['No registró el producto agotado']);
+  assert.match(card.textContent, /Falta confirmar que BI cubrió toda la ventana/);
+  assert.match(card.textContent, /fap-query-test/);
+  await click([...card.querySelectorAll('button')].find(element => element.textContent === 'Ver mensaje de Atom'));
+  assert.deepEqual(highlighted(), ['two']);
+});

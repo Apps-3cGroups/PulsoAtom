@@ -1,0 +1,28 @@
+# Piloto manual de faltantes en Honduras
+
+Ejecutar los comandos desde `api/` con la configuración real de Pulso, Atom y GatewayAgents. Usar el ID de un administrador activo de Pulso para registrar quién ejecutó la revisión. La publicación requiere la migración incluida en el despliegue.
+
+```sh
+node scripts/run-fap-shortage-pilot.js discover --admin-id "$ADMIN_ID" --manifest "$MANIFIESTO" --out "$CANDIDATOS"
+node scripts/run-fap-shortage-pilot.js run --admin-id "$ADMIN_ID" --manifest "$MANIFIESTO" --out "$RESULTADO"
+```
+
+Usar rutas privadas fuera de Git para el manifiesto y los resultados. Los archivos de salida se crean con permisos de lectura exclusivos para el operador y requieren una ruta nueva en cada ejecución. El modo `run --report-only` ejecuta la clasificación y devuelve el resumen sin publicar.
+
+## Manifiesto
+
+- `advisorMappingIds` admite de uno a tres UUID de vínculos activos de Honduras. `priority` acepta casos previos identificados por `conversationId`, `messageId` y `type`. Usar `agotado` o `no_manejado` como tipo.
+- Ejecutar `discover` primero. Sus candidatos incluyen el autor del evento, la versión de la conversación, la versión del vínculo y los IDs de las evaluaciones que detectaron el faltante.
+- En `cases`, registrar un objeto por `candidateId` de la salida de `discover`. Cada entrada de `scopes` identifica un producto con `unit`, `branch`, `regionalProductCode`, `faUserKey`, `mappingVersion` y `reference`. La referencia identifica la verificación del asesor, producto y sucursal. La clave de FA debe coincidir con la guardada en el vínculo activo. Conservar ceros a la izquierda.
+- En `coverage`, registrar `unit`, `branch`, `type`, `from`, `through` y `reference` por intervalo certificado por BI. Usar fechas con zona explícita y una referencia que confirme que la vista incluye todos los registros aplicables del tipo, con identificadores de usuario y producto utilizables. Dejar la lista vacía mientras esa información esté pendiente. La fecha del último registro observado no certifica cobertura.
+
+```json
+{
+  "advisorMappingIds": ["30000000-0000-4000-8000-000000000001"],
+  "priority": [],
+  "cases": [],
+  "coverage": []
+}
+```
+
+El detalle de la conversación muestra los resultados publicados para su versión actual. La salida de la corrida incluye el resultado por producto y el identificador de consulta de OneLake cuando está disponible. Repetir la corrida actualiza las verificaciones de esos mismos casos. El checklist de Gemma y Clef se configura de forma independiente.

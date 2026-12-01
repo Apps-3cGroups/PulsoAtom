@@ -145,6 +145,23 @@ export class AtomReader {
     });
     return { conversations, countries, loadedAt: new Date().toISOString() };
   }
+  async readFapPilotEvents(advisorIds, { from, through, conversationIds }) {
+    if (!advisorIds.length || conversationIds?.length === 0) return [];
+    const { conversations: c, countries: p, documents: d, events: e } = this.tables;
+    const ids = conversationIds === undefined ? null : validateConversationIds(conversationIds);
+    const scope = ids
+      ? `c.IdConversacion IN (${ids.map(() => '?').join(',')})`
+      : 'e.FechaHoraUtc >= ? AND e.FechaHoraUtc <= ?';
+    const [rows] = await this.pool.execute(`SELECT CAST(c.IdConversacion AS CHAR) AS conversationId,
+      CAST(c.IdDocumentoVigente AS CHAR) AS documentId, CAST(e.IdEvento AS CHAR) AS messageId,
+      CAST(e.IdAsesor AS CHAR) AS atomAdvisorId, e.FechaHoraUtc AS reportedAt
+      FROM ${e} e JOIN ${c} c ON c.IdDocumentoVigente = e.IdDocumento
+      JOIN ${d} d ON d.IdDocumento = c.IdDocumentoVigente AND d.Estado = 'LISTO'
+      JOIN ${p} p ON p.CodigoPais = c.CodigoPais
+      WHERE p.ISO_Code2 = 'HN' AND e.IdAsesor IN (${advisorIds.map(() => '?').join(',')}) AND ${scope}
+      ORDER BY e.FechaHoraUtc DESC, e.IdEvento DESC`, [...advisorIds, ...(ids || [from, through])]);
+    return rows.map(row => ({ ...row, reportedAt: optionalIso(row.reportedAt) }));
+  }
   async readCountryCatalog() {
     // The corporate catalog contains every country. Keep only operations already
     // represented in Atom, independently of today's activity or document status.
