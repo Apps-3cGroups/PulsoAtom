@@ -40,7 +40,8 @@ before(async () => {
   } finally { await rm(folder, { recursive: true, force: true }); }
   globalThis.fetch = async (input, options) => {
     assert.match(String(input), /\/conversations\/synthetic/);
-    if (String(input).endsWith('/fap-shortages')) return fapRequest(options);
+    const url = new URL(input, 'http://localhost');
+    if (/\/fap-shortages(?:\/matches)?$/.test(url.pathname)) return fapRequest(options, url);
     return new Response(JSON.stringify({ conversation }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   };
 });
@@ -171,19 +172,60 @@ test('un administrador verifica el faltante y lee el resultado desde el mismo de
   const modal = document.querySelector('.ant-modal');
   assert.match(modal.textContent, /TEST.USER/);
   assert.match(modal.textContent, /Segundo mensaje original/);
-  const fill = async (label, text) => {
-    const field = [...modal.querySelectorAll('label')].find(element => element.textContent === label);
-    assert.ok(field, label);
-    const input = document.getElementById(field.htmlFor);
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, text);
-      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-    });
-  };
-  await fill('Unidad de negocio', 'FA');
-  await fill('Código regional de producto', '004');
+  await click(modal.querySelector('input[value="code"]'));
+  await fill(modal, 'Unidad de negocio', 'FA');
+  await fill(modal, 'Código regional de producto', '004');
   await click([...modal.querySelectorAll('button')].find(element => element.textContent === 'Verificar y guardar'));
   assert.deepEqual(saved, { candidateId: 'candidate', unit: 'FA', regionalProductCode: '004' });
   assert.match(document.querySelector('.ant-card.detail-alert').textContent, /Producto agotado · Pendiente/);
   assert.match(document.querySelector('.ant-card.detail-alert').textContent, /request-hn/);
+});
+
+async function fill(modal, label, text) {
+  const field = [...modal.querySelectorAll('label')].find(element => element.textContent === label);
+  assert.ok(field, label);
+  const input = document.getElementById(field.htmlFor);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, text);
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  });
+}
+
+test('el administrador busca por nombre y elige la presentación sin introducir un código', async () => {
+  const value = fixture(false);
+  value.fapShortagePilot = { flags: [], cases: [] };
+  let saved, searches = 0;
+  fapRequest = ({ method, body }, url) => {
+    if (url.pathname.endsWith('/matches')) {
+      searches++;
+      assert.deepEqual(Object.fromEntries(url.searchParams), { candidateId: 'candidate', unit: 'FA', productName: 'Tirzepatida' });
+      return Response.json({ items: [
+        { id: 'match', product: 'Tirzepatida 5 mg', branch: 'FA03', recordId: '009', enteredAt: '2026-11-19T16:00:00Z' },
+        { id: 'different', product: 'Tirzepatida 10 mg', branch: 'FA04', recordId: '010', enteredAt: '2026-11-19T16:00:00Z' },
+      ] });
+    }
+    if (method === 'GET') return Response.json({ items: [{ id: 'candidate', type: 'agotado', messageId: 'two',
+      reportedAt: value.messages[1].timestamp, faUsername: 'TEST.USER' }] });
+    saved = JSON.parse(body);
+    value.fapShortagePilot.cases.push({ id: 'saved', type: 'agotado', status: 'registrado', messageId: 'two',
+      deadline: '2026-11-20T15:00:00Z', productName: 'Tirzepatida 5 mg', recordId: '009', enteredAt: '2026-11-19T16:00:00Z' });
+    return new Response(null, { status: 204 });
+  };
+  await render(value, 'admin');
+  await click([...document.querySelectorAll('button')].find(element => element.textContent === 'Validar faltante'));
+  const modal = document.querySelector('.ant-modal');
+  await fill(modal, 'Unidad de negocio', 'FA');
+  await fill(modal, 'Nombre del producto', 'Tirzepatida');
+  await click([...modal.querySelectorAll('button')].find(element => element.textContent === 'Buscar en OneLake'));
+  const save = [...modal.querySelectorAll('button')].find(element => element.textContent === 'Verificar y guardar');
+  assert.equal(save.disabled, true);
+  await click(modal.querySelector('.ant-select-selector'));
+  const options = [...document.querySelectorAll('.ant-select-dropdown .ant-select-item-option')];
+  assert.ok(options.some(el => el.textContent.includes('Tirzepatida 10 mg')));
+  await click(options.find(el => el.textContent.includes('Tirzepatida 5 mg')));
+  assert.equal(save.disabled, false);
+  await click(save);
+  assert.deepEqual(saved, { candidateId: 'candidate', unit: 'FA', productName: 'Tirzepatida', matchId: 'match' });
+  assert.equal(searches, 1);
+  assert.match(document.querySelector('.ant-card.detail-alert').textContent, /Registrado · Tirzepatida 5 mg.*Registro 009/);
 });

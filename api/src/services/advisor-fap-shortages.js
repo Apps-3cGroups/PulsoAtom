@@ -1,7 +1,9 @@
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 import { AppError } from '../errors.js';
 import { discoverGatewayTools } from './gatewayDiscovery.js';
 import { GatewayApiClient } from './gatewayApiClient.js';
+import { fapProductNameScore, normalizeFapProductName } from './fap-product-name.js';
 
 const maxRows = 100;
 const columns = {
@@ -35,6 +37,9 @@ export const fapShortageWindow = z.object({
   regionalProductCode: z.string().trim().regex(/^[a-zA-Z0-9_-]{1,40}$/),
 }).strict();
 export const fapPilotShortageWindow = fapShortageWindow.partial({ branch: true });
+export const fapNameWindow = fapPilotShortageWindow.omit({ regionalProductCode: true }).extend({
+  productName: z.string().trim().min(3).max(160).refine(value => normalizeFapProductName(value).length >= 3),
+});
 
 async function queryShortages({ mapping, filters, matchesScope, operation, env, fetchImpl, byAlias = false }) {
   const byKey = !byAlias && !!mapping.faUserKey;
@@ -102,6 +107,30 @@ export function fapReportTime(value) {
   const time = Date.parse(value.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00'));
   const subMillisecond = value.match(/\.\d{3}(\d+)/)?.[1];
   return subMillisecond ? time + Number(`0.${subMillisecond}`) : time;
+}
+
+export async function findAdvisorFapByName({ mapping, input, env = process.env, fetchImpl = fetch }) {
+  const { reportedAt, unit, branch, productName } = fapNameWindow.parse(input);
+  const start = Date.parse(reportedAt);
+  const end = start + 48 * 60 * 60 * 1000;
+  const timestamp = value => `TIMESTAMPTZ ${sqlLiteral(new Date(value).toISOString())}`;
+  const filters = [unitFilter(unit),
+    `TRY_CAST(fecha_ingreso AS TIMESTAMPTZ) BETWEEN ${timestamp(start)} AND ${timestamp(end)}`];
+  if (branch) filters.push(`UPPER(TRIM(CAST(codigo_sucursal AS VARCHAR))) = ${sqlLiteral(branch)}`);
+  const { items, requestId, truncated } = await queryShortages({
+    mapping, filters, operation: 'buscar-faltante-por-nombre', env, fetchImpl, byAlias: true,
+    matchesScope: item => item.unit?.toUpperCase() === unit && (!branch || item.branch?.toUpperCase() === branch),
+  });
+  const matches = items.flatMap(item => {
+    const enteredAt = fapReportTime(item.enteredAt);
+    if (!item.recordId || !item.branch || !Number.isFinite(enteredAt) || enteredAt < start || enteredAt > end) return [];
+    const score = fapProductNameScore(productName, item.product);
+    if (!score) return [];
+    const id = createHash('sha256').update(JSON.stringify([item.unit, item.branch, item.recordId, item.enteredAt,
+      item.regionalProductCode, item.product])).digest('hex');
+    return [{ ...item, id, score }];
+  }).sort((a, b) => b.score - a.score || a.product.localeCompare(b.product) || a.id.localeCompare(b.id));
+  return { requestId, truncated, matches: matches.slice(0, 20) };
 }
 
 export async function verifyAdvisorFapWindow({ mapping, input, env = process.env, fetchImpl = fetch, pilot = false }) {

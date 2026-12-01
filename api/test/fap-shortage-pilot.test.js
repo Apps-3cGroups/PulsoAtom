@@ -7,7 +7,8 @@ import { createState } from '../src/data/seed.js';
 import { sourceFingerprint } from '../src/evaluation-context.js';
 import { FapShortagePilotStore } from '../src/fap-shortage-pilot-store.js';
 import { discoverFapPilot, fapPilotManifest, pilotFlags, presentFapPilot, runFapPilot } from '../src/fap-shortage-pilot.js';
-import { verifyAdvisorFapWindow } from '../src/services/advisor-fap-shortages.js';
+import { findAdvisorFapByName, verifyAdvisorFapWindow } from '../src/services/advisor-fap-shortages.js';
+import { fapProductNameScore } from '../src/services/fap-product-name.js';
 import { mountFapConversationRoutes } from '../src/fap-conversation-routes.js';
 import express from 'express';
 
@@ -43,7 +44,8 @@ function gateway(rows, { truncated = false, requestId = 'request-id' } = {}) {
       request_uuid: requestId, upstream_status_code: 200,
       response: { columns: Object.keys(record), rows, row_count: rows.length, truncated } });
   };
-  return { calls, verify: input => verifyAdvisorFapWindow({ ...input, env, fetchImpl }) };
+  return { calls, verify: input => verifyAdvisorFapWindow({ ...input, env, fetchImpl }),
+    findByName: input => findAdvisorFapByName({ ...input, env, fetchImpl }) };
 }
 
 function run(overrides = {}) {
@@ -156,6 +158,77 @@ test('localiza registros tanto al inicio como al límite exacto y respeta zona y
     assert.match(connector.calls[0], /WHERE LOWER\(TRIM\(CAST\(usuario_ingreso/);
     assert.match(connector.calls[0], /codigo_producto_regional AS VARCHAR\)\) = '004'/);
   }
+});
+
+test('busca descripciones por similitud en las 48 horas del usuario, incluyendo registros sin código', async () => {
+  const similar = { ...record, product: 'Tirzepatída, 5mg solución', regionalProductCode: null };
+  const alternatives = [
+    { ...similar, recordId: '007', product: 'Semaglutida 5mg' },
+    { ...similar, recordId: '008', enteredAt: '2026-11-30 13:10:38.001-06' },
+    { ...similar, recordId: '010', enteredAt: '2026-11-30 13:10:38' },
+    { ...similar, recordId: '011', branch: 'FA11', product: 'Tirzepatida 2.5 mg' },
+  ];
+  const connector = gateway([similar, ...alternatives]);
+  const found = await connector.findByName({ mapping, input: { reportedAt, unit: 'FA', productName: 'tirzepatdia' } });
+  assert.deepEqual(found.matches.map(row => row.recordId).sort(), ['009', '011']);
+  assert.ok(found.matches.every(row => /^[a-f0-9]{64}$/.test(row.id)));
+  assert.equal(found.matches.find(row => row.recordId === '009').regionalProductCode, null);
+  assert.match(connector.calls[0], /WHERE LOWER\(TRIM\(CAST\(usuario_ingreso AS VARCHAR\)\)\) = LOWER\('TEST.USER'\)/);
+  assert.match(connector.calls[0], /TIMESTAMPTZ '2026-11-28T19:10:38.000Z'.*'2026-11-30T19:10:38.000Z'/);
+  assert.doesNotMatch(connector.calls[0], /tirzepatdia/i);
+  assert.equal(fapProductNameScore('Pasinerva Plus', 'Pasinerva+ comprimidos'), 95);
+  assert.equal(fapProductNameScore('Tirzepatida 5mg', 'Tirzepatida 50 mg'), 0);
+  assert.equal(fapProductNameScore('Dexametasona', 'Dexametasona-A'), 95);
+  assert.equal(fapProductNameScore('Tirzepatida 5 mg', 'Semaglutida 5mg'), 0);
+});
+
+test('la ruta de nombre exige seleccionar y volver a comprobar el registro y guarda los vacíos como pendientes', async () => {
+  const app = express();
+  app.use(express.json());
+  const current = { ...candidate, reportedAt: new Date(Date.now() - 72 * 3600000).toISOString() };
+  const matchId = '3'.repeat(64);
+  const matches = [{ ...record, enteredAt: current.reportedAt, product: 'Tirzepatida 5 mg', regionalProductCode: null, id: matchId }];
+  let rows = matches, calls = 0;
+  const writes = [];
+  mountFapConversationRoutes(app, '/api', {
+    config: { demo: false },
+    store: { async readFapConversationCandidates() { return { candidates: [current], mappings: [mapping] }; },
+      fapShortagePilot: { async save(result) { writes.push(...result); } } },
+    requireAdmin(req, res, next) { req.user = { id: 'admin-test' }; next(); },
+    async findByName({ mapping: resolved, input }) {
+      calls++;
+      assert.equal(resolved.faUsername, mapping.faUsername);
+      assert.equal(input.reportedAt, current.reportedAt);
+      assert.equal(input.productName, 'Tirzepatida');
+      return { matches: rows, truncated: false, requestId: 'req-name' };
+    },
+  });
+  app.use((error, _req, res, _next) => res.status(error.status || 422).json({ error: error.code }));
+  const path = '/api/conversations/123/fap-shortages';
+  const input = { candidateId: current.id, unit: 'FA', productName: 'Tirzepatida' };
+  const preview = await request(app).get(`${path}/matches`).query(input).expect(200);
+  assert.equal(preview.body.items[0].id, matchId);
+  assert.equal(preview.body.items[0].product, 'Tirzepatida 5 mg');
+  assert.equal(preview.body.items[0].userKey, undefined);
+  await request(app).post(path).send(input).expect(409);
+  await request(app).post(path).send({ ...input, matchId: '9'.repeat(64) }).expect(409);
+  await request(app).post(path).send({ ...input, coverage: { reference: 'BI' } }).expect(422);
+  assert.equal(writes.length, 0);
+  await request(app).post(path).send({ ...input, matchId }).expect(204);
+  assert.equal(writes[0].status, 'registrado');
+  assert.equal(writes[0].recordId, '009');
+  assert.equal(writes[0].scope.regionalProductCode, null);
+  rows = [];
+  await request(app).post(path).send(input).expect(204);
+  assert.equal(writes[1].status, 'pendiente');
+  assert.equal(writes[1].reason, 'nombre_sin_coincidencia');
+  assert.equal(writes[1].flagId, undefined);
+  assert.equal(writes[1].id, writes[0].id);
+  rows = [{ ...matches[0], regionalProductCode: '004' }];
+  await request(app).post(path).send({ ...input, matchId }).expect(204);
+  assert.equal(writes[2].id, (await run()).cases[0].id);
+  assert.equal(presentFapPilot(writes.slice(1), []).cases.length, 1);
+  assert.equal(calls, 6);
 });
 
 test('confirma omisión con carga certificada y mantiene pendientes las consultas ambiguas o truncadas', async () => {

@@ -17,6 +17,7 @@ const reasons = {
   hora_de_ingreso_sin_verificar: 'Falta una zona horaria verificable para la hora de ingreso.',
   codigo_de_registro_no_disponible: 'El registro carece de código de faltante.',
   sucursal_del_registro_sin_verificar: 'El registro carece de sucursal confirmada.',
+  nombre_sin_coincidencia: 'La búsqueda por nombre no encontró registros para confirmar.',
   ventana_abierta: 'El plazo de 48 horas sigue abierto.',
   cobertura_de_bi_sin_confirmar: 'Falta confirmar que BI cubrió toda la ventana.',
   registro_coincide_con_varios_casos: 'El mismo registro coincide con varios casos.',
@@ -30,6 +31,7 @@ export default function FapShortagePilotResults({ pilot, clock, onShowMessage, o
     {pilot.cases.length > 0 && <ul>
       {pilot.cases.map(row => <li key={row.id}>
         <strong>{shortageLabels[row.type]} · {statuses[row.status]}</strong>
+        {row.productName && <span> · {row.productName}</span>}
         {row.productCode && <span> · Código {row.productCode}</span>}
         {row.branch && <span> · Sucursal {row.branch}</span>}
         {row.recordId && row.enteredAt && <span> · Registro {row.recordId} · {clock.dateTime(row.enteredAt)}</span>}
