@@ -15,6 +15,7 @@ const Comparison = lazy(() => import('./pages/Comparison'));
 const ModelDashboard = lazy(() => import('./pages/ModelDashboard'));
 const Validation = lazy(() => import('./pages/Validation'));
 const Access = lazy(() => import('./pages/Access'));
+const AdvisorMappings = lazy(() => import('./pages/AdvisorMappings'));
 
 export default function PortalRoutes() {
   const navigate = useNavigate();
@@ -35,6 +36,7 @@ export default function PortalRoutes() {
       <Route path="/configuracion/evaluaciones" element={adminOnly(<EvaluationConfiguration />)} />
       <Route path="/evaluaciones" element={adminOnly(<Evaluations />)} />
       <Route path="/accesos" element={<Access />} />
+      <Route path="/asesores" element={adminOnly(<AdvisorMappings />)} />
       <Route path="*" element={<div className="not-found">
         <h1>Esta página no existe</h1>
         <p>Vuelve al resumen para continuar.</p>
