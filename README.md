@@ -241,6 +241,6 @@ Para el bloque adicional autorizado de 500 existe `api/scripts/start-next-local-
 
 El máximo ordinario del portal sigue siendo 100 conversaciones; las 500 requieren esa operación administrativa explícita. Un nuevo despliegue no inicia evaluaciones.
 
-## Flags automáticos desde otro portal
+## Flags en el portal de chat
 
-La integración de chats en vivo reutiliza Clef y Gemma mediante el Gateway actual, con configuración y prompts guardados en Pulso. Ver [guía de activación y contrato](docs/INTEGRACION_CHAT_EN_VIVO.md), [tarea para el portal consumidor](docs/HANDOFF_PORTAL_CHAT.md) y [OpenAPI](docs/openapi-pulso-live.json). Requiere la migración `009_live_integration.sql`; permanece deshabilitada hasta configurar la integración. El lote histórico conserva exclusividad de los modelos; los chats se reciben mientras esperan análisis.
+El análisis automático en vivo se traslada al backend del chat con Gemini. La integración entre portales se retira. Ver [transición y configuración](docs/FLAGS_DIRECTOS_PORTAL_CHAT.md), incluido el orden para retirar las tablas antiguas después del despliegue.
