@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -192,7 +193,7 @@ test('real subprocess plumbing passes fixed reset arguments and detaches only a 
 });
 
 test('help and invalid CLI arguments do not load server configuration or start an operation', () => {
-  const script = new URL('../scripts/start-gemma-renewal.js', import.meta.url).pathname;
+  const script = fileURLToPath(new URL('../scripts/start-gemma-renewal.js', import.meta.url));
   const help = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf8' });
   assert.equal(help.status, 0); assert.match(help.stdout, /Estado de solo lectura/);
   const invalid = spawnSync(process.execPath, [script, '--url', 'PRIVATE_UNTRUSTED_URL'], { encoding: 'utf8' });

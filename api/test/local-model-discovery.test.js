@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -100,10 +101,10 @@ test('provider echoes cannot print the shared token or private URLs as model IDs
 
 test('CLI validates arguments before dotenv loading and prints sanitized errors', () => {
   const script = new URL('../scripts/discover-local-models.js', import.meta.url);
-  const help = spawnSync(process.execPath, [script.pathname, '--help'], { encoding: 'utf8' });
+  const help = spawnSync(process.execPath, [fileURLToPath(script), '--help'], { encoding: 'utf8' });
   assert.equal(help.status, 0);
   assert.match(help.stdout, /Solo consulta/);
-  const invalid = spawnSync(process.execPath, [script.pathname, '--unexpected', env.AGENT_SHARED_TOKEN], { encoding: 'utf8' });
+  const invalid = spawnSync(process.execPath, [fileURLToPath(script), '--unexpected', env.AGENT_SHARED_TOKEN], { encoding: 'utf8' });
   assert.equal(invalid.status, 1);
   assert.equal(JSON.parse(invalid.stderr).error.code, 'INVALID_ARGUMENTS');
   assert.ok(!invalid.stderr.includes(env.AGENT_SHARED_TOKEN));

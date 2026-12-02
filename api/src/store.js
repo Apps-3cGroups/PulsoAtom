@@ -63,6 +63,8 @@ const tables = {
   operationalRefs: 'operational_refs', comparisons: 'comparison_samples', tasks: 'evaluation_tasks',
   attempts: 'evaluation_attempts', verdicts: 'human_verdicts', exposures: 'evaluation_exposures', validations: 'validation_sessions',
   modelPolicies: 'model_policies', dailyAssignments: 'evaluation_daily_assignments',
+  liveConversations: 'live_conversations', liveQueue: 'live_queue', liveReceipts: 'live_receipts',
+  liveReviews: 'live_reviews', liveChanges: 'live_changes',
 };
 const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
 const MAX_BATCH_ROWS = 100;
@@ -356,6 +358,56 @@ export class MysqlStore {
   async read() {
     return this.readSnapshot(connection => this.load(connection));
   }
+  liveStore({ conversationId, mode = 'conversation', now = Date.now() } = {}) {
+    const configuration = ['catalog', 'catalogVersions', 'modelPolicies'];
+    const keys = mode === 'feed' ? ['liveChanges'] : mode === 'queue' ? ['liveQueue', 'jobs']
+      : mode === 'claim' || mode === 'maintenance'
+        ? ['liveQueue', 'liveConversations', 'liveChanges', 'jobs', 'tasks', 'attempts', ...(mode === 'maintenance' ? ['liveReceipts'] : [])]
+        : [...configuration, 'liveQueue', 'liveConversations', 'liveReceipts', 'liveReviews', 'liveChanges',
+          'jobs', 'tasks', 'attempts', 'evaluations', 'operationalRefs', 'exposures'];
+    const load = async connection => {
+      // Polling never loads transcripts or the historical evaluations. A live
+      // evaluation loads only its own tasks/results while retaining global jobs
+      // for arbitration with the existing nightly worker.
+      const plain = keys.filter(k => !['liveConversations', 'liveChanges', 'tasks', 'attempts', 'evaluations', 'operationalRefs', 'liveReviews', 'exposures'].includes(k));
+      const state = await this.load(connection, plain);
+      if (mode === 'queue') return state;
+      if (mode === 'feed' || mode === 'maintenance') {
+        const [rows] = await connection.query('SELECT payload FROM live_changes ORDER BY sequence_id');
+        state.liveChanges = rows.map(row => decode(row.payload));
+      }
+      if (mode === 'feed') return state;
+      const ids = conversationId ? [conversationId] : mode === 'claim'
+        ? state.liveQueue.filter(q => ['pending', 'blocked'].includes(q.status) && q.dueAt <= now || q.status === 'running' && q.leaseUntil <= now).map(q => q.id) : null;
+      if (ids === null) {
+        const [rows] = await connection.query('SELECT payload FROM live_conversations ORDER BY sequence_id');
+        state.liveConversations = rows.map(row => decode(row.payload));
+      } else for (const batch of rowBatches(ids.map(id => [id]))) {
+        const [rows] = await connection.execute(`SELECT payload FROM live_conversations WHERE id IN (${batch.map(() => '?').join(',')}) ORDER BY sequence_id`, batch.flat());
+        state.liveConversations.push(...rows.map(row => decode(row.payload)));
+      }
+      if (mode === 'claim' || mode === 'maintenance') {
+        const expired = new Set(state.liveQueue.filter(q => q.status === 'running' && q.leaseUntil <= now).map(q => q.leaseToken));
+        for (const job of state.jobs.filter(j => j.live && expired.has(j.live.leaseToken))) for (const key of ['tasks', 'attempts']) {
+          const [rows] = await connection.execute(`SELECT payload FROM ${tables[key]} WHERE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.jobId')) = ? ORDER BY sequence_id`, [job.id]);
+          state[key].push(...rows.map(row => decode(row.payload)));
+        }
+      } else {
+        if (!conversationId) throw new Error('A live conversation scope requires an ID.');
+        for (const key of ['tasks', 'evaluations', 'operationalRefs', 'liveReviews', 'exposures']) {
+          const predicate = key === 'operationalRefs' ? 'id' : "JSON_UNQUOTE(JSON_EXTRACT(payload, '$.conversationId'))";
+          const [rows] = await connection.execute(`SELECT payload FROM ${tables[key]} WHERE ${predicate} = ? ORDER BY sequence_id`, [conversationId]);
+          state[key] = rows.map(row => decode(row.payload));
+        }
+        for (const job of state.jobs.filter(j => j.live?.conversationId === conversationId)) {
+          const [rows] = await connection.execute("SELECT payload FROM evaluation_attempts WHERE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.jobId')) = ? ORDER BY sequence_id", [job.id]);
+          state.attempts.push(...rows.map(row => decode(row.payload)));
+        }
+      }
+      return state;
+    };
+    return { read: () => this.readSnapshot(load), transaction: fn => this.transaction(fn, keys, load) };
+  }
   async readSnapshot(load) {
     const connection = await this.pool.getConnection();
     try {
@@ -384,8 +436,9 @@ export class MysqlStore {
           else await connection.execute(`INSERT INTO ${table} (id, payload) VALUES (?, ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload)`, [item.id, payload]);
           if (key === 'evaluations') await persistEvaluationIndex(connection, item);
         }
-        // Solo las sesiones expiran o se eliminan; el histórico es acumulativo.
-        if (key === 'sessions') for (const id of before.keys()) if (!after.has(id)) await connection.execute('DELETE FROM sessions WHERE id = ?', [id]);
+        // Only sessions and retained live receipts/events may be removed here.
+        // Historical evaluations and review audit remain append-only.
+        if (['sessions', 'liveReceipts', 'liveChanges'].includes(key)) for (const id of before.keys()) if (!after.has(id)) await connection.execute(`DELETE FROM ${table} WHERE id = ?`, [id]);
       }
       for (const key of ['settings', 'metadata']) if (JSON.stringify(previous[key]) !== JSON.stringify(draft[key])) await connection.execute('INSERT INTO portal_settings (id, payload) VALUES (?, ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload)', [key, JSON.stringify(draft[key])]);
       if (draft.fapAutomaticChecks?.length) await this.fapShortagePilot.enqueueAutomatic(connection, draft.fapAutomaticChecks);
@@ -398,6 +451,7 @@ export class MysqlStore {
 
 export class AtomHistoryStore {
   constructor(base, reader) { this.base = base; this.reader = reader; }
+  liveStore(options) { return this.base.liveStore ? this.base.liveStore(options) : this.base; }
   get advisorMappings() { return this.base.advisorMappings; }
   get fapShortagePilot() { return this.base.fapShortagePilot; }
   get supportsAutomaticFap() { return !!this.fapShortagePilot; }
