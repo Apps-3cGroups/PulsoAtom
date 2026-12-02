@@ -25,6 +25,7 @@ import { catalogAvailability, currentCatalog } from './catalog-presentation.js';
 import { conversationDailyMetrics } from './daily-metrics.js';
 import { appearanceSettings, appearanceUpdateSchema, updateAppearance } from './appearance.js';
 import { activeFiguresSchema, activeConversations, activePriorityOrder } from './active-presentation.js';
+import { mountIntegrationRoutes } from './integration-routes.js';
 
 const cookieName = 'pulso_session';
 const loginSchema = z.object({ email: z.string().trim().email().max(254), password: z.string().min(1).max(200) }).strict();
@@ -93,6 +94,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     const { fontScale } = appearanceSettings(await readSettings());
     res.json({ name: 'Pulso', mode: config.demo ? 'demo' : 'real', authMode: identity?.mode === 'person-email' ? 'somos3c-email' : identity ? 'somos3c' : 'local', timezone: config.timezone, version: '0.1.0', appearance: { fontScale } });
   });
+  mountIntegrationRoutes(app, prefix, { store, registry, config, identity, readHistory, reviewHistory });
   app.use(prefix, async (req, _res, next) => {
     const token = req.cookies[cookieName];
     if (typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token)) {

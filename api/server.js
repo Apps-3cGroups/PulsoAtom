@@ -7,6 +7,7 @@ import { startDailyScheduler } from './src/daily-scheduler.js';
 import { Somos3cIdentity, Somos3cPersonIdentity } from './src/identity.js';
 import { migrateCatalogV5 } from './src/catalog-v5.js';
 import { startFapAutomaticWorker } from './src/fap-automatic-review.js';
+import { createLiveWorker } from './src/live-worker.js';
 
 // CAMBIAR AQUÍ LA RUTA BASE DEL PORTAL: BASE_PATH en api/.env.
 const options = databaseConfig();
@@ -24,11 +25,13 @@ const app = createApp(store, config, evaluator, identity);
 // saved policy before doing any work; no process restart is needed after edits.
 const stopScheduler = !config.demo && atomOptions
   ? startDailyScheduler(store, evaluator) : () => {};
+const liveWorker = createLiveWorker(store, evaluator, config);
+if (!config.demo && options && config.live.enabled) liveWorker.start();
 const server = app.listen(config.port, config.host, () => {
   console.log(`Pulso API: http://${config.host}:${config.port}${config.basePath}/api/health`);
   console.log(config.demo ? 'Modo demostración: datos sintéticos, guardado local separado.' : atomOptions ? 'Modo real: histórico de Atom en lectura y evaluaciones en Pulso.' : 'Modo real: falta configurar el origen Atom.');
 });
 for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
   stopScheduler();
-  server.close(async () => { await Promise.all([store.close(), identity?.close()]); process.exit(0); });
+  server.close(async () => { await liveWorker.stop(); await Promise.all([store.close(), identity?.close()]); process.exit(0); });
 });

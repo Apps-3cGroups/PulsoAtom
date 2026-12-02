@@ -1,0 +1,1499 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Pulso — Integración de flags",
+    "version": "1.0.0",
+    "description": "API entre servidores para conversaciones existentes en Atom. Configuración y contrato completo en docs/INTEGRACION_FLAGS.md. Clave Bearer con scopes y países por cliente. Las consultas de flags y revisiones requieren además un usuario humano activo en Pulso."
+  },
+  "servers": [
+    {
+      "url": "{origin}/pulsoAtom/api/integrations/v1",
+      "variables": {
+        "origin": {
+          "default": "http://127.0.0.1:4001",
+          "description": "Origen de la API. Usar HTTPS en producción. Ajustar el prefijo si cambia BASE_PATH."
+        }
+      }
+    }
+  ],
+  "security": [
+    {
+      "IntegrationBearer": []
+    }
+  ],
+  "paths": {
+    "/catalog": {
+      "get": {
+        "operationId": "getFlagCatalog",
+        "summary": "Consultar catálogo vigente de flags",
+        "description": "Scope requerido: `catalog:read`. ",
+        "responses": {
+          "200": {
+            "description": "Catálogo, incluidas variables inactivas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CatalogItem"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token inválido o falta usuario humano.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope o acceso de usuario insuficiente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o fuera del alcance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto, motor ocupado o configuración pendiente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validación de datos o reglas de negocio.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de solicitudes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Integración, identidad, base de datos o modelo no disponibles.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/conversations/resolve": {
+      "get": {
+        "operationId": "resolveAtomConversation",
+        "summary": "Resolver IdExternoAtom y país",
+        "description": "Scope requerido: `flags:read`. No ingiere conversaciones nuevas. 409 AMBIGUOUS_CONVERSATION si hay varias coincidencias.",
+        "responses": {
+          "200": {
+            "description": "Vínculo con el ID interno.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "conversation": {
+                      "$ref": "#/components/schemas/Conversation"
+                    }
+                  },
+                  "required": [
+                    "conversation"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token inválido o falta usuario humano.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope o acceso de usuario insuficiente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o fuera del alcance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto, motor ocupado o configuración pendiente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validación de datos o reglas de negocio.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de solicitudes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Integración, identidad, base de datos o modelo no disponibles.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "externalId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 180
+            }
+          },
+          {
+            "name": "country",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            }
+          }
+        ]
+      }
+    },
+    "/conversations/{id}/flags": {
+      "get": {
+        "operationId": "getConversationFlags",
+        "summary": "Consultar flags oficiales y acciones permitidas",
+        "description": "Scope requerido: `flags:read`. Registra exposición humana. status=stale significa evidencia desactualizada; no_evaluado no equivale a ausencia de flags.",
+        "responses": {
+          "200": {
+            "description": "Resultado vigente, sin transcripción completa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token inválido o falta usuario humano.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope o acceso de usuario insuficiente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o fuera del alcance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto, motor ocupado o configuración pendiente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validación de datos o reglas de negocio.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de solicitudes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Integración, identidad, base de datos o modelo no disponibles.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConversationId"
+          },
+          {
+            "$ref": "#/components/parameters/Actor"
+          }
+        ]
+      }
+    },
+    "/evaluations": {
+      "post": {
+        "operationId": "requestConversationEvaluation",
+        "summary": "Solicitar evaluación asíncrona de una conversación",
+        "description": "Scope requerido: `evaluations:write`. Cada UUID nuevo solicita una evaluación nueva. Si el motor global está ocupado, devuelve 409 EVALUATION_RUNNING con Retry-After; no encola. No acepta mensajes externos ni selecciona el modelo.",
+        "responses": {
+          "202": {
+            "description": "Trabajo en curso. Puede ser un reintento de un trabajo existente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "description": "Ruta de consulta del trabajo.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Reintento de un trabajo ya terminado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token inválido o falta usuario humano.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope o acceso de usuario insuficiente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o fuera del alcance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto, motor ocupado o configuración pendiente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validación de datos o reglas de negocio.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de solicitudes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Integración, identidad, base de datos o modelo no disponibles.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluationRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/evaluations/{id}": {
+      "get": {
+        "operationId": "getIntegrationEvaluation",
+        "summary": "Consultar el estado de un trabajo de esta integración",
+        "description": "Scope requerido: `evaluations:write`. ",
+        "responses": {
+          "200": {
+            "description": "Trabajo propio; Retry-After solo mientras corre.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token inválido o falta usuario humano.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope o acceso de usuario insuficiente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o fuera del alcance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto, motor ocupado o configuración pendiente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validación de datos o reglas de negocio.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de solicitudes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Integración, identidad, base de datos o modelo no disponibles.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/JobId"
+          }
+        ]
+      }
+    },
+    "/conversations/{id}/reviews": {
+      "post": {
+        "operationId": "reviewConversationFlag",
+        "summary": "Levantar, refutar o deshacer un flag",
+        "description": "Scope requerido: `reviews:write`. Requiere evaluación vigente. Copiar los identificadores de control de versiones y consultar allowedActions en la respuesta de flags. Levantar exige un resultado 0 y messageId válido.",
+        "responses": {
+          "201": {
+            "description": "Revisión creada con auditoría.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Reintento idéntico; misma revisión.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token inválido o falta usuario humano.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope o acceso de usuario insuficiente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o fuera del alcance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto, motor ocupado o configuración pendiente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validación de datos o reglas de negocio.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de solicitudes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos antes de reintentar o consultar nuevamente.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Integración, identidad, base de datos o modelo no disponibles.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConversationId"
+          },
+          {
+            "$ref": "#/components/parameters/Actor"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewRequest"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "IntegrationBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Opaque token",
+        "description": "Token aleatorio de integración; solo en el backend consumidor."
+      }
+    },
+    "parameters": {
+      "Actor": {
+        "name": "X-Pulso-User-Id",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "description": "ID de usuario activo en Pulso, derivado por el backend de su sesión autenticada. Nunca aceptar directamente un ID arbitrario del navegador."
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "description": "UUID persistido por operación lógica; reutilizar con el mismo cuerpo en todos sus reintentos."
+      },
+      "ConversationId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "description": "IdConversacion interno de Atom, como texto."
+      },
+      "JobId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {}
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Evidence": {
+        "type": "object",
+        "properties": {
+          "messageId": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId",
+          "quote"
+        ]
+      },
+      "Conversation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": "string",
+            "nullable": true
+          },
+          "country": {
+            "type": "string"
+          },
+          "completed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "externalId",
+          "country"
+        ]
+      },
+      "CatalogItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "family": {
+            "type": "string"
+          },
+          "definition": {
+            "type": "string"
+          },
+          "condition": {
+            "type": "string",
+            "nullable": true
+          },
+          "version": {
+            "type": "integer"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "classification": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "normal",
+              "positive"
+            ]
+          },
+          "availability": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "available"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "nullable": true
+              },
+              "canActivate": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "status",
+              "reason",
+              "canActivate"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "active",
+          "classification",
+          "availability"
+        ]
+      },
+      "Review": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "evaluationId": {
+            "type": "string",
+            "nullable": true
+          },
+          "variableId": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "levantar",
+              "refutar",
+              "deshacer"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "falso_positivo",
+              "evidencia_mal_interpretada",
+              "falta_contexto",
+              "omision_del_modelo",
+              "otro",
+              "validacion_humana"
+            ]
+          },
+          "comment": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "messageId": {
+                "type": "string"
+              },
+              "quote": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "messageId",
+              "quote"
+            ],
+            "nullable": true
+          },
+          "authorId": {
+            "type": "string"
+          },
+          "authorName": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "conversationId",
+          "evaluationId",
+          "variableId",
+          "action",
+          "comment",
+          "authorId",
+          "authorName",
+          "createdAt"
+        ]
+      },
+      "Flag": {
+        "type": "object",
+        "properties": {
+          "variableId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "classification": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "normal",
+              "positive"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "present",
+              "absent",
+              "refuted",
+              "not_evaluated"
+            ]
+          },
+          "effective": {
+            "type": "boolean"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "system",
+              "human"
+            ]
+          },
+          "dualDetected": {
+            "type": "boolean"
+          },
+          "resultStatus": {
+            "type": "string",
+            "enum": [
+              "evaluado",
+              "no_evaluado"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            }
+          },
+          "review": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "conversationId": {
+                "type": "string"
+              },
+              "evaluationId": {
+                "type": "string",
+                "nullable": true
+              },
+              "variableId": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "levantar",
+                  "refutar",
+                  "deshacer"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "falso_positivo",
+                  "evidencia_mal_interpretada",
+                  "falta_contexto",
+                  "omision_del_modelo",
+                  "otro",
+                  "validacion_humana"
+                ]
+              },
+              "comment": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "object",
+                "properties": {
+                  "messageId": {
+                    "type": "string"
+                  },
+                  "quote": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "messageId",
+                  "quote"
+                ],
+                "nullable": true
+              },
+              "authorId": {
+                "type": "string"
+              },
+              "authorName": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "nullable": true
+          },
+          "expectedReviewId": {
+            "type": "string",
+            "nullable": true
+          },
+          "expectedVerdictId": {
+            "type": "string",
+            "nullable": true
+          },
+          "allowedActions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "levantar",
+                "refutar",
+                "deshacer"
+              ]
+            }
+          }
+        },
+        "required": [
+          "variableId",
+          "name",
+          "version",
+          "classification",
+          "state",
+          "effective",
+          "origin",
+          "dualDetected",
+          "resultStatus",
+          "reason",
+          "evidence",
+          "review",
+          "expectedReviewId",
+          "expectedVerdictId",
+          "allowedActions"
+        ]
+      },
+      "FlagsResponse": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/Conversation"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_evaluated",
+              "stale",
+              "partial",
+              "ready"
+            ]
+          },
+          "evaluation": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "provisional": {
+                "type": "boolean"
+              },
+              "sourceChanged": {
+                "type": "boolean"
+              },
+              "incomplete": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "createdAt",
+              "provisional",
+              "sourceChanged",
+              "incomplete"
+            ],
+            "nullable": true
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "critical": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "normal": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "positive": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "refuted": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "critical",
+              "normal",
+              "positive",
+              "refuted",
+              "pending"
+            ]
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Flag"
+            }
+          },
+          "demo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "conversation",
+          "status",
+          "evaluation",
+          "counts",
+          "flags",
+          "demo"
+        ]
+      },
+      "Job": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "completed",
+              "partial",
+              "failed",
+              "interrupted"
+            ]
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "partial": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ]
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "conversationId",
+          "total",
+          "completed",
+          "failed",
+          "partial",
+          "errors",
+          "createdAt",
+          "updatedAt",
+          "finishedAt"
+        ]
+      },
+      "JobResponse": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/Job"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "job"
+        ]
+      },
+      "EvaluationRequest": {
+        "type": "object",
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "includeOpen": {
+            "type": "boolean",
+            "default": false,
+            "description": "Permite evaluación provisional de una conversación abierta."
+          }
+        },
+        "required": [
+          "conversationId"
+        ],
+        "additionalProperties": false
+      },
+      "ReviewRequest": {
+        "type": "object",
+        "properties": {
+          "variableId": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "evaluationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "expectedReviewId": {
+            "type": "string",
+            "nullable": true
+          },
+          "expectedVerdictId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "nullable": true
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "levantar",
+              "refutar",
+              "deshacer"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "falso_positivo",
+              "evidencia_mal_interpretada",
+              "falta_contexto",
+              "omision_del_modelo",
+              "otro"
+            ]
+          },
+          "comment": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 2000
+          },
+          "messageId": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "IdEvento de Atom de esta conversación; obligatorio para levantar."
+          }
+        },
+        "required": [
+          "variableId",
+          "evaluationId",
+          "expectedReviewId",
+          "expectedVerdictId",
+          "action",
+          "reason",
+          "comment"
+        ],
+        "additionalProperties": false
+      },
+      "ReviewResponse": {
+        "type": "object",
+        "properties": {
+          "review": {
+            "$ref": "#/components/schemas/Review"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "review",
+          "replayed"
+        ]
+      }
+    }
+  }
+}

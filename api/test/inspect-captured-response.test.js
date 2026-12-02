@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
@@ -57,7 +58,7 @@ test('offline file inspection is read only and rejects malformed captures with a
     assert.equal(report.responsesInspected, 1);
     assert.equal(await readFile(file, 'utf8'), text);
     await writeFile(file, 'PRIVATE_INVALID_JSON');
-    const result = spawnSync(process.execPath, [new URL('../scripts/inspect-captured-response.js', import.meta.url).pathname, '--file', file], { encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/inspect-captured-response.js', import.meta.url)), '--file', file], { encoding: 'utf8' });
     assert.equal(result.status, 1);
     assert.equal(result.stdout, '');
     const error = JSON.parse(result.stderr);

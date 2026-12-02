@@ -16,6 +16,7 @@ import { assertThursdayRequest, withoutThursdayDuplicates } from './thursday-han
 import { CLEF_FLASH_OUTPUT_SCHEMA_VERSION } from './services/clefFlashSchema.js';
 import { GEMMA_OUTPUT_SCHEMA_VERSION } from './services/gemmaSchema.js';
 import { enqueueFapAfterEvaluation } from './fap-automatic-review.js';
+import { liveConfigurationHash } from './live-context.js';
 
 const retryable = error => ['AI_UNAVAILABLE', 'AI_TRANSIENT', 'INVALID_AI_RESULT', 'AI_INCOMPLETE', 'DATABASE_TRANSIENT'].includes(error.code);
 const running = new Map();
@@ -195,6 +196,9 @@ export async function startEvaluationBatch(store, evaluator, options = {}) {
   if (fallback && fallback.provider === profiles[0].provider && fallback.model === profiles[0].model) throw new AppError(422, 'El respaldo debe ser un modelo diferente.', 'DUPLICATE_MODEL');
   const pendingOnly = purpose === 'comparison' ? false : options.pendingOnly !== false;
   const candidates = pickCandidates(state, { ...options, pendingOnly });
+  if (options.integration && candidates.some(c => c.country !== options.integration.country || sourceFingerprint(c) !== options.integration.sourceHash)) {
+    throw new AppError(409, 'La conversación cambió antes de iniciar la evaluación.', 'SOURCE_CHANGED');
+  }
   if (options.oneOffRun) validateOneOffRequest(state, options, candidates);
   if (!candidates.length && purpose === 'comparison') throw new AppError(422, 'No hay conversaciones disponibles con estos filtros.', 'EMPTY_SAMPLE');
   // Record the first empty run, then keep checking for delayed Atom imports
@@ -216,6 +220,8 @@ export async function startEvaluationBatch(store, evaluator, options = {}) {
     total: candidates.length * profiles.length, caseCount: candidates.length, completed: 0, failed: 0, errors: [], conversationIds: candidates.map(c => c.id),
     modelProfiles: profiles, fallback, mode: dual ? 'dual' : 'single', executionOrder, concurrency: Math.min(3, Math.max(1, Number(options.concurrency) || 1)), maintenanceId: options.maintenanceId || null, policyVersion: policy.version, catalogVersions, pendingOnly, demo: !!state.metadata.demo,
     idempotencyKey: options.idempotencyKey || null, requestHash, createdAt: now(), updatedAt: now(), finishedAt: null };
+  if (options.integration) job.integration = { ...options.integration };
+  if (options.live) job.live = { ...options.live, configurationHash: liveConfigurationHash(state) };
   const tasks = candidates.flatMap(c => {
     const codeResults = evaluateCodeVariables(c, catalog.filter(v => v.active && supportsCodeVariable(v)));
     return profiles.map(profile => ({ id: randomUUID(), jobId: job.id, conversationId: c.id,
@@ -257,7 +263,13 @@ export async function startEvaluationBatch(store, evaluator, options = {}) {
       const run = validateOneOffRequest(draft, options, candidates);
       Object.assign(run, { status: 'running', reason: null, jobId: job.id, manifest: structuredClone(options.oneOffRun.manifest), startedAt: job.createdAt });
     }
-    if (!options.automation && draft.jobs.some(j => j.status === 'running')) throw new AppError(409, 'Ya hay una evaluación en curso.', 'EVALUATION_RUNNING');
+    // Live conversations may share their bounded lane. Historical batches keep
+    // exclusive use of the existing local model infrastructure.
+    if (!options.automation && draft.jobs.some(j => j.status === 'running' && (!options.live || !j.live))) throw new AppError(409, 'Ya hay una evaluación en curso.', 'EVALUATION_RUNNING');
+    if (job.live) {
+      const lease = draft.liveQueue?.find(q => q.id === job.live.conversationId);
+      if (lease?.status !== 'running' || lease.leaseToken !== job.live.leaseToken || lease.leaseUntil <= Date.now()) throw new AppError(409, 'La reserva en vivo expiró.', 'LIVE_LEASE_LOST');
+    }
     if (job.automation) {
       reserveDailyAssignments(draft, candidates, job);
       if (job.automation.revisionOf) {
@@ -481,6 +493,10 @@ export async function processTask(store, registry, job, task, conversation, cata
   if (!source || sourceFingerprint(source) !== task.context.sourceHash) throw new AppError(409, 'Atom cambió durante la evaluación. Evalúa el contenido nuevo.', 'SOURCE_CHANGED');
   const fapQueued = await store.transaction(state => {
     const current = state.tasks.find(t => t.id === task.id);
+    if (job.live) {
+      const lease = state.liveQueue?.find(q => q.id === job.live.conversationId);
+      if (lease?.status !== 'running' || lease.leaseToken !== job.live.leaseToken || lease.leaseUntil <= Date.now()) throw new AppError(409, 'El trabajador perdió la reserva antes de guardar.', 'LIVE_LEASE_LOST');
+    }
     if (!job.promptSnapshot && digest(catalogReferences(state.catalog)) !== task.context.catalogHash) throw new AppError(409, 'El checklist cambió durante la evaluación.', 'CATALOG_CHANGED');
     if (current.status === 'completed' || current.round !== task.round) return;
     evaluation.attemptIds = state.attempts.filter(a => a.taskId === task.id).map(a => a.id);
@@ -502,13 +518,14 @@ export async function processTask(store, registry, job, task, conversation, cata
       }
     }
     Object.assign(current, { status: partial ? 'partial' : 'completed', evaluationId: evaluation.id, error: failure ? safeError(failure) : null });
-    return !partial && store.supportsAutomaticFap && enqueueFapAfterEvaluation(state, job, source);
+    return !job.live && !partial && store.supportsAutomaticFap && enqueueFapAfterEvaluation(state, job, source);
   });
   if (fapQueued) store.wakeAutomaticFap?.();
 }
 export async function resumeEvaluationBatch(store, evaluator, jobId, { conversationIds, unfinishedOnly = false } = {}) {
   const storedState = await store.read();
   const storedJob = storedState.jobs?.find(j => j.id === jobId);
+  if (storedJob?.live) throw new AppError(409, 'Reintenta desde la API en vivo para usar la conversación actual.', 'LIVE_RETRY_REQUIRED');
   if (!storedJob?.modelProfiles) throw new AppError(404, 'La ejecución no admite reanudación.', 'NOT_FOUND');
   if (storedJob.automation) {
     const job = await store.transaction(s => {

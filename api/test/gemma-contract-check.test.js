@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -138,8 +139,8 @@ test('read failure rolls back and exposes no source tables to the checker', asyn
 
 test('CLI help and invalid arguments do not load server configuration or invoke models', () => {
   const script = new URL('../scripts/check-gemma-contract.js', import.meta.url);
-  const help = spawnSync(process.execPath, [script.pathname, '--help'], { encoding: 'utf8' });
+  const help = spawnSync(process.execPath, [fileURLToPath(script), '--help'], { encoding: 'utf8' });
   assert.equal(help.status, 0); assert.match(help.stdout, /No consulta Atom/);
-  const invalid = spawnSync(process.execPath, [script.pathname, '--token', env.AGENT_SHARED_TOKEN], { encoding: 'utf8' });
+  const invalid = spawnSync(process.execPath, [fileURLToPath(script), '--token', env.AGENT_SHARED_TOKEN], { encoding: 'utf8' });
   assert.equal(invalid.status, 2); assert.doesNotMatch(invalid.stderr, /PRIVATE_|gateway\.synthetic/); assert.equal(invalid.stdout, '');
 });
