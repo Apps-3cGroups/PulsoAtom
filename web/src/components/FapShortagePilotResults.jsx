@@ -18,6 +18,8 @@ const reasons = {
   codigo_de_registro_no_disponible: 'El registro carece de código de faltante.',
   sucursal_del_registro_sin_verificar: 'El registro carece de sucursal confirmada.',
   nombre_sin_coincidencia: 'La búsqueda por nombre no encontró registros para confirmar.',
+  nombre_del_faltante_sin_identificar: 'Las evaluaciones guardadas no identifican un único producto para el mensaje.',
+  coincidencia_automatica_por_revisar: 'Hay coincidencias en OneLake. Confirma el producto y el registro desde la conversación.',
   ventana_abierta: 'El plazo de 48 horas sigue abierto.',
   cobertura_de_bi_sin_confirmar: 'Falta confirmar que BI cubrió toda la ventana.',
   registro_coincide_con_varios_casos: 'El mismo registro coincide con varios casos.',
@@ -36,6 +38,12 @@ export default function FapShortagePilotResults({ pilot, clock, onShowMessage, o
         {row.branch && <span> · Sucursal {row.branch}</span>}
         {row.recordId && row.enteredAt && <span> · Registro {row.recordId} · {clock.dateTime(row.enteredAt)}</span>}
         {row.reason && <div className="muted">{reasons[row.reason] || 'La verificación requiere revisión.'}</div>}
+        {row.origin === 'automatic' && <div className="muted small">Consulta automática · {clock.dateTime(row.checkedAt)}</div>}
+        {row.status === 'pendiente' && row.matches?.length > 0 && <ul>
+          {row.matches.map(match => <li key={JSON.stringify(match)}>
+            {match.product} · Sucursal {match.branch} · Registro {match.recordId} · {clock.dateTime(match.enteredAt)}
+          </li>)}
+        </ul>}
         <div className="muted small">Plazo · {clock.dateTime(row.deadline)}{row.requestId && <> · Consulta {row.requestId}</>}</div>
         <Button type="link" size="small" onClick={() => onShowMessage(row.messageId)}>Ver mensaje de Atom</Button>
       </li>)}

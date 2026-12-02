@@ -43,6 +43,49 @@ function fixture() {
   return { state, store };
 }
 
+test('la consulta a OneLake se encola al guardar la segunda evaluación, después del commit', async () => {
+  const { state, store } = fixture();
+  const shortage = 'faltante_agotado';
+  const products = 'productos_solicitados';
+  state.catalog.forEach(v => { v.active = [shortage, products].includes(v.id); });
+  state.conversations = state.conversations.slice(0, 1);
+  const [conversation] = state.conversations;
+  conversation.sourceDocumentId = '100';
+  conversation.messages[0].text = '¿Tienen Tirzepatida 5 mg y Semaglutida?';
+  conversation.messages[1].text = 'Tirzepatida 5 mg está agotada.';
+  const modelCalls = [], wakeups = [];
+  store.supportsAutomaticFap = true;
+  store.wakeAutomaticFap = () => {
+    wakeups.push(structuredClone(state.fapAutomaticChecks));
+    assert.equal(state.tasks.filter(task => task.status === 'completed').length, 2);
+  };
+  const registry = registryFromEnv({ env, fetchImpl: async (url, options) => {
+    const tool = url.includes('/clef/') ? 'clef' : 'gemma';
+    modelCalls.push(tool);
+    assert.equal(state.fapAutomaticChecks, undefined, 'OneLake todavía no se ha solicitado');
+    const envelope = JSON.parse(options.body);
+    const results = {
+      [shortage]: { status: 'evaluado', value: tool === 'clef' ? 0 : 1, reason: 'Criterio de disponibilidad.',
+        evidence_message_ids: tool === 'clef' ? [] : [conversation.messages[1].id] },
+      [products]: { status: 'evaluado', value: ['Tirzepatida 5 mg', 'Semaglutida'], reason: 'Productos solicitados.',
+        evidence_message_ids: [conversation.messages[0].id] },
+    };
+    return Response.json({ ok: true, tool_key: tool, request_uuid: `synthetic-${tool}`, method: 'POST', path: '/v1/chat/completions',
+      upstream_status_code: 200, response: { model: envelope.body.model, choices: [
+        { finish_reason: 'stop', message: { content: JSON.stringify({ results }) } },
+      ] } });
+  } });
+  const job = await runEvaluationBatch(store, registry, { pendingOnly: false, max: 1 });
+  assert.equal(job.status, 'completed');
+  assert.deepEqual(modelCalls, ['clef', 'gemma']);
+  assert.equal(wakeups.length, 1);
+  const [[check]] = wakeups;
+  assert.equal(check.messageId, conversation.messages[1].id);
+  assert.equal(check.productName, 'Tirzepatida 5 mg');
+  assert.equal(check.evaluationIds.length, 2);
+  assert.equal(check.agreed, false);
+});
+
 test('five conversations receive independent Clef/Gemma results through Gateway; partial replies and retries never inflate consensus', async () => {
   const { state, store } = fixture();
   const requests = [];
