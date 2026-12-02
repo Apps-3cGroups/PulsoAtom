@@ -1,5 +1,11 @@
 # Piloto manual de faltantes en Honduras
 
+## Consulta al terminar Clef y Gemma
+
+Al guardar ambas evaluaciones operativas válidas de una conversación de Honduras, Pulso encola de inmediato una consulta para cada faltante detectado con mensaje humano. La consulta usa el usuario de FA vinculado al autor, el producto identificado en los resultados de los modelos y la ventana de 48 horas. La unidad es `FA` por defecto y se configura con `FAP_AUTOMATIC_HN_UNIT`.
+
+El detalle muestra la hora de consulta y los registros encontrados. Pulso guarda **Registrado** cuando los modelos coinciden en el mensaje y un único registro coincide exactamente en nombre. Los casos con posibles coincidencias, sin registro o sin nombre identificable quedan pendientes. La consulta automática conserva la respuesta observada y reintenta fallas técnicas. La confirmación de una omisión continúa en el flujo manual con cobertura de BI.
+
 ## Desde el detalle de la conversación
 
 En una conversación evaluada, abre **Verificación de faltantes en FA Procesos → Validar faltante** con una cuenta administradora. Pulso usa el mensaje detectado y el usuario de FA vinculado a quien lo escribió. Ingresa la unidad y el nombre del producto y pulsa **Buscar en OneLake**. La sucursal es opcional para consultar toda la unidad. La búsqueda compara el nombre con las descripciones de los registros del asesor dentro de las 48 horas, ignorando tildes y tolerando errores leves. Escoge el registro que corresponde a la presentación y pulsa **Verificar y guardar**. El estado y la evidencia aparecen en el mismo detalle.

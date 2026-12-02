@@ -192,9 +192,12 @@ export async function runFapPilot({ manifest, candidates, mappings, repository, 
 
 export function presentFapPilot(rows, catalog) {
   const resolved = new Set(rows.filter(row => row.scope).map(row => row.candidateId));
+  const manualDecisions = new Set(rows.filter(row => row.origin !== 'automatic' && row.status !== 'pendiente')
+    .map(row => row.candidateId));
   const nameKey = row => JSON.stringify([row.candidateId, normalizeFapProductName(row.scope?.productLookup)]);
   const registeredNames = new Set(rows.filter(row => row.status === 'registrado' && row.scope?.productLookup).map(nameKey));
   const visible = rows.filter(row => (row.scope || !resolved.has(row.candidateId))
+    && !(row.origin === 'automatic' && manualDecisions.has(row.candidateId))
     && !(row.status === 'pendiente' && !row.scope?.regionalProductCode && row.scope?.productLookup && registeredNames.has(nameKey(row))));
   const cases = visible.map(row => ({
     id: row.id, type: row.type, flagId: row.flagId || null, status: row.status, reason: row.reason || null,
@@ -203,6 +206,7 @@ export function presentFapPilot(rows, catalog) {
     productName: row.scope?.productName || row.scope?.productLookup || null,
     recordId: row.recordId || null, branch: row.report?.branch || row.scope?.branch || null,
     enteredAt: row.enteredAt || null, requestId: row.requestId || null,
+    ...(row.origin === 'automatic' && { origin: row.origin, matches: row.matches || [] }),
   }));
   const flags = [...new Set(cases.filter(row => row.status === 'omision_confirmada').map(row => row.flagId))]
     .map(id => ({ id, name: catalog.find(item => item.id === id)?.name || id }));

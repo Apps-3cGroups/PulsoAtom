@@ -388,6 +388,7 @@ export class MysqlStore {
         if (key === 'sessions') for (const id of before.keys()) if (!after.has(id)) await connection.execute('DELETE FROM sessions WHERE id = ?', [id]);
       }
       for (const key of ['settings', 'metadata']) if (JSON.stringify(previous[key]) !== JSON.stringify(draft[key])) await connection.execute('INSERT INTO portal_settings (id, payload) VALUES (?, ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload)', [key, JSON.stringify(draft[key])]);
+      if (draft.fapAutomaticChecks?.length) await this.fapShortagePilot.enqueueAutomatic(connection, draft.fapAutomaticChecks);
       await connection.commit(); return result;
     } catch (error) { await connection.rollback(); throw databaseError(error); }
     finally { connection.release(); }
@@ -399,6 +400,8 @@ export class AtomHistoryStore {
   constructor(base, reader) { this.base = base; this.reader = reader; }
   get advisorMappings() { return this.base.advisorMappings; }
   get fapShortagePilot() { return this.base.fapShortagePilot; }
+  get supportsAutomaticFap() { return !!this.fapShortagePilot; }
+  wakeAutomaticFap() { this.automaticFapWorker?.wake(); }
   async readFapConversationCandidates(conversationId, now) {
     const mappings = (await this.advisorMappings.list()).filter(row => row.active && row.country === 'HN' && row.atomAdvisorId);
     const candidates = await discoverFapPilot({ mappings, reader: this.reader, repository: this.fapShortagePilot, now, conversationId });
@@ -423,10 +426,15 @@ export class AtomHistoryStore {
   evaluationWorker(jobId) {
     if (!this.base.evaluationWorker) return this;
     const worker = this.base.evaluationWorker(jobId);
-    return { ...worker, readWithConversations: async ({ fresh = false, conversationIds } = {}) => {
-      const [state, source] = await Promise.all([worker.read(), this.reader.read({ fresh, ...(conversationIds !== undefined ? { conversationIds } : {}) })]);
-      return this.attach(state, source);
-    } };
+    return {
+      ...worker,
+      supportsAutomaticFap: this.supportsAutomaticFap,
+      wakeAutomaticFap: () => this.wakeAutomaticFap(),
+      readWithConversations: async ({ fresh = false, conversationIds } = {}) => {
+        const [state, source] = await Promise.all([worker.read(), this.reader.read({ fresh, ...(conversationIds !== undefined ? { conversationIds } : {}) })]);
+        return this.attach(state, source);
+      },
+    };
   }
   async readEvaluationConfiguration() { return this.base.readEvaluationConfiguration ? this.base.readEvaluationConfiguration() : this.base.read(); }
   async evaluationConfigurationTransaction(fn) { return this.base.evaluationConfigurationTransaction ? this.base.evaluationConfigurationTransaction(fn) : this.base.transaction(fn); }
@@ -494,5 +502,8 @@ export class AtomHistoryStore {
     const source = await this.reader.read({ fresh: true });
     return this.base.transaction(state => fn(this.attach(state, source)));
   }
-  async close() { await Promise.all([this.base.close(), this.reader.close()]); }
+  async close() {
+    await this.automaticFapWorker?.stop();
+    await Promise.all([this.base.close(), this.reader.close()]);
+  }
 }

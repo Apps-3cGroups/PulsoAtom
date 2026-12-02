@@ -6,6 +6,7 @@ import { registryFromEnv } from './src/model-registry.js';
 import { startDailyScheduler } from './src/daily-scheduler.js';
 import { Somos3cIdentity, Somos3cPersonIdentity } from './src/identity.js';
 import { migrateCatalogV5 } from './src/catalog-v5.js';
+import { startFapAutomaticWorker } from './src/fap-automatic-review.js';
 
 // CAMBIAR AQUÍ LA RUTA BASE DEL PORTAL: BASE_PATH en api/.env.
 const options = databaseConfig();
@@ -15,6 +16,7 @@ const store = config.demo ? await new DemoStore(config.demoFile).init() : option
 // Apply the data revision before starting any scheduler or accepting evaluations.
 // An unconfigured instance must retain its existing configuration-required health response.
 if (!config.demo && options) await store.catalogTransaction(state => migrateCatalogV5(state));
+if (store.supportsAutomaticFap) store.automaticFapWorker = startFapAutomaticWorker(store, process.env.FAP_AUTOMATIC_HN_UNIT || 'FA');
 const evaluator = registryFromEnv({ demo: config.demo });
 const identity = identityOptions ? identityOptions.mode === 'person-email' ? new Somos3cPersonIdentity(identityOptions) : new Somos3cIdentity(identityOptions) : null;
 const app = createApp(store, config, evaluator, identity);

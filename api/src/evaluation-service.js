@@ -15,6 +15,7 @@ import { assignedHandoffVersion, dailyHandoffFor } from './daily-equivalence.js'
 import { assertThursdayRequest, withoutThursdayDuplicates } from './thursday-handoff.js';
 import { CLEF_FLASH_OUTPUT_SCHEMA_VERSION } from './services/clefFlashSchema.js';
 import { GEMMA_OUTPUT_SCHEMA_VERSION } from './services/gemmaSchema.js';
+import { enqueueFapAfterEvaluation } from './fap-automatic-review.js';
 
 const retryable = error => ['AI_UNAVAILABLE', 'AI_TRANSIENT', 'INVALID_AI_RESULT', 'AI_INCOMPLETE', 'DATABASE_TRANSIENT'].includes(error.code);
 const running = new Map();
@@ -478,7 +479,7 @@ export async function processTask(store, registry, job, task, conversation, cata
   const fresh = await readHistory(store, [conversation.id]);
   const source = fresh.conversations.find(c => c.id === conversation.id);
   if (!source || sourceFingerprint(source) !== task.context.sourceHash) throw new AppError(409, 'Atom cambió durante la evaluación. Evalúa el contenido nuevo.', 'SOURCE_CHANGED');
-  await store.transaction(state => {
+  const fapQueued = await store.transaction(state => {
     const current = state.tasks.find(t => t.id === task.id);
     if (!job.promptSnapshot && digest(catalogReferences(state.catalog)) !== task.context.catalogHash) throw new AppError(409, 'El checklist cambió durante la evaluación.', 'CATALOG_CHANGED');
     if (current.status === 'completed' || current.round !== task.round) return;
@@ -501,7 +502,9 @@ export async function processTask(store, registry, job, task, conversation, cata
       }
     }
     Object.assign(current, { status: partial ? 'partial' : 'completed', evaluationId: evaluation.id, error: failure ? safeError(failure) : null });
+    return !partial && store.supportsAutomaticFap && enqueueFapAfterEvaluation(state, job, source);
   });
+  if (fapQueued) store.wakeAutomaticFap?.();
 }
 export async function resumeEvaluationBatch(store, evaluator, jobId, { conversationIds, unfinishedOnly = false } = {}) {
   const storedState = await store.read();

@@ -1,4 +1,5 @@
 import { AppError } from './errors.js';
+import { randomUUID } from 'node:crypto';
 
 const parse = value => typeof value === 'string' ? JSON.parse(value) : value;
 
@@ -28,6 +29,40 @@ export class FapShortagePilotStore {
     const [rows] = await this.pool.execute(`SELECT payload FROM fap_shortage_reviews
       WHERE conversation_id = ? AND source_hash = ? ORDER BY checked_at DESC, id`, [id, fingerprint]);
     return rows.map(row => parse(row.payload));
+  }
+
+  async enqueueAutomatic(connection, checks) {
+    const data = checks.map(check => [check.id, JSON.stringify(check)]);
+    await connection.execute(`INSERT IGNORE INTO fap_automatic_checks (id, payload, available_at)
+      VALUES ${data.map(() => '(?, ?, UTC_TIMESTAMP(3))').join(', ')}`, data.flat());
+  }
+
+  async claimAutomatic() {
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.execute(`SELECT id, payload, attempts FROM fap_automatic_checks
+        WHERE completed_at IS NULL AND available_at <= UTC_TIMESTAMP(3)
+        ORDER BY available_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`);
+      const row = rows[0];
+      const token = row && randomUUID();
+      if (row) await connection.execute(`UPDATE fap_automatic_checks
+        SET lease_token = ?, attempts = attempts + 1, available_at = UTC_TIMESTAMP(3) + INTERVAL 3 MINUTE WHERE id = ?`, [token, row.id]);
+      await connection.commit();
+      return row ? { ...parse(row.payload), id: row.id, token, attempts: row.attempts + 1 } : null;
+    } catch (error) {
+      await connection.rollback(); throw error;
+    } finally { connection.release(); }
+  }
+
+  async finishAutomatic({ id, token }, retryAt) {
+    if (retryAt) {
+      await this.pool.execute(`UPDATE fap_automatic_checks SET lease_token = NULL, available_at = ?
+        WHERE id = ? AND lease_token = ? AND completed_at IS NULL`, [retryAt, id, token]);
+      return;
+    }
+    await this.pool.execute(`UPDATE fap_automatic_checks SET lease_token = NULL, completed_at = UTC_TIMESTAMP(3)
+      WHERE id = ? AND lease_token = ? AND completed_at IS NULL`, [id, token]);
   }
 
   async save(decisions) {

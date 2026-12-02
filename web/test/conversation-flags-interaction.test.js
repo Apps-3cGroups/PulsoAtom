@@ -154,6 +154,22 @@ test('el piloto muestra una alerta por tipo y enlaza el mensaje de Atom', async 
   assert.deepEqual(highlighted(), ['two']);
 });
 
+test('la conversación muestra cuándo se consultó OneLake y las coincidencias automáticas pendientes', async () => {
+  const value = fixture(false);
+  value.fapShortagePilot = { flags: [], cases: [{
+    id: 'auto-check', type: 'agotado', status: 'pendiente', origin: 'automatic', messageId: 'two',
+    checkedAt: '2026-11-19T17:00:00Z', deadline: '2026-11-20T15:00:00Z', productName: 'Tirzepatida',
+    reason: 'coincidencia_automatica_por_revisar', requestId: 'request-automatic',
+    matches: [{ product: 'Tirzepatida 5 mg', branch: 'FA03', recordId: '009', enteredAt: '2026-11-19T16:00:00Z' }],
+  }] };
+  await render(value);
+  const card = document.querySelector('.ant-card.detail-alert');
+  assert.match(card.textContent, /Consulta automática/);
+  assert.match(card.textContent, /Tirzepatida 5 mg · Sucursal FA03 · Registro 009/);
+  assert.match(card.textContent, /request-automatic/);
+  assert.equal(card.querySelectorAll('.ant-tag').length, 0);
+});
+
 test('un administrador verifica el faltante y lee el resultado desde el mismo detalle', async () => {
   const value = fixture(false);
   value.fapShortagePilot = { flags: [], cases: [] };
