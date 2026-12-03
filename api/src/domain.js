@@ -8,6 +8,8 @@ import { selectedEvaluation, evaluationSelectionContext, latestVerdict, sourceFi
 import { classificationOf, catalogAvailability, currentCatalog } from './catalog-presentation.js';
 import { operationalConsensus, hasCompleteLocalModelPair, hasVerifiedHistoricalModelPair } from './operational-evaluation.js';
 import { navigationSummaryCache } from './navigation-cache.js';
+import { supportsFapIndicator } from './fap-indicators.js';
+import { fapChecklistResult } from './fap-checklist.js';
 
 export const catalogFields = z.object({
   name: z.string().trim().min(3).max(160), family: z.string().trim().min(3).max(120),
@@ -58,7 +60,7 @@ export function evaluationCompletion(evaluation, variables, profileView = false)
   if (reviews.some(r => ['pending', 'running'].includes(r.status))) return 'review_pending';
   if (technicalError || reviews.some(r => ['partial', 'failed'].includes(r.status)) || (!reviews.length && evaluation.partial)) return 'partial';
   const requiresTwoModels = !profileView && variables.some(v => v.enabledInEvaluation && v.classification
-    && ['IA', 'IA + código'].includes(v.method));
+    && v.result.integration !== 'fap' && ['IA', 'IA + código'].includes(v.method));
   if (requiresTwoModels && !evaluation.dual) return 'review_pending';
   return 'evaluated';
 }
@@ -77,11 +79,14 @@ export function conversationView(state, conversation, context = viewContext(stat
   const variables = (!evaluation && !detail ? [] : scope).map(ref => {
     const definition = context.versions.get(`${ref.id}:${ref.version}`);
     if (!definition) throw new AppError(500, 'Falta una versión del checklist referenciada por la evaluación.', 'MISSING_CATALOG_VERSION');
-    const result = resultMap.get(ref.id) || { variableId: ref.id, status: 'no_evaluado', value: null, evidence: [] };
+    const external = !context.profileId && ref.active && supportsFapIndicator(definition);
+    const result = external ? fapChecklistResult({ variable: definition, conversation, evaluation,
+      checks: state.fapShortageReviews, mappings: state.advisorMappings })
+      : resultMap.get(ref.id) || { variableId: ref.id, status: 'no_evaluado', value: null, evidence: [] };
     const classification = classificationOf(definition);
     const consensus = operationalConsensus(evaluation, ref.id);
     const detected = result.status === 'evaluado' && result.value === 1 && !result.error;
-    const automaticFlagVisible = !!classification && detected && (!!context.profileId || consensus?.detected === true);
+    const automaticFlagVisible = !!classification && detected && (external || !!context.profileId || consensus?.detected === true);
     const consensusSuppressed = !context.profileId && !!classification && detected && !automaticFlagVisible;
     const sharedRule = ['Código', 'Cálculo'].includes(result.method || definition.method) || !!result.codeRule || !!result.comparison?.codeOnly || consensus?.agreement === 'rule';
     const consensusPending = !context.profileId && !!evaluation && !!classification && !!ref.active && !sharedRule && (consensus?.pending ?? !consensus);
@@ -213,6 +218,7 @@ export function recordReview(state, conversationId, body, user) {
   if (evaluation?.sourceHash && evaluation.sourceHash !== sourceFingerprint(conversation)) throw new AppError(409, 'La conversación cambió en Atom. Evalúa su contenido actual antes de revisar.', 'SOURCE_CHANGED');
   const view = conversationView(state, conversation, undefined, true);
   const variable = view.variables.find(v => v.id === body.variableId);
+  if (variable?.result.integration === 'fap') throw new AppError(422, 'Revisa este indicador desde la verificación de faltantes en FA Procesos.', 'FAP_VERIFICATION_REQUIRED');
   if (!variable || !variable.enabledInEvaluation || !classificationOf(variable) || (variable.result.status !== 'evaluado' && !(body.action === 'deshacer' && variable.review))) throw new AppError(422, 'Esta variable no tiene un resultado revisable en esta evaluación.');
   const history = view.reviews.filter(r => r.variableId === body.variableId);
   const last = history.at(-1);

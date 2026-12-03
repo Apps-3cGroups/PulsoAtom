@@ -1,13 +1,14 @@
 import { AppError } from './errors.js';
 import { sourceFingerprint } from './evaluation-context.js';
 import { evaluationMatchesProfile, evaluationMatchesPrompt, operationalEvaluation } from './operational-evaluation.js';
+import { isFapIndicator } from './fap-indicators.js';
 
 const contextKeys = ['sourceHash', 'catalogHash', 'promptHash', 'rulesVersion'];
 const profileKey = p => p.viewId || `${p.id}@${p.configurationHash || p.model}`;
 const sameContext = (a, b) => contextKeys.every(key => a?.[key] && a[key] === b?.[key]);
 const ratio = (n, total) => total ? n / total : null;
 const mean = values => values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
-const aiFlag = v => v?.type === 'Flag' && ['IA', 'IA + código'].includes(v.method);
+const aiFlag = v => v?.type === 'Flag' && !isFapIndicator(v.id) && ['IA', 'IA + código'].includes(v.method);
 const rawResult = result => result?.codeRule ? result.aiResult : result;
 const decisive = result => result?.status === 'evaluado' && !result.error && [0, 1].includes(result.value);
 const uniqueBy = (values, key) => {

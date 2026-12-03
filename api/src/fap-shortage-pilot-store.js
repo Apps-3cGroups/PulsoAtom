@@ -31,6 +31,18 @@ export class FapShortagePilotStore {
     return rows.map(row => parse(row.payload));
   }
 
+  async readForConversations(ids) {
+    const result = [];
+    const unique = [...new Set(ids)];
+    for (let offset = 0; offset < unique.length; offset += 300) {
+      const batch = unique.slice(offset, offset + 300);
+      const [rows] = await this.pool.execute(`SELECT payload FROM fap_shortage_reviews
+        WHERE conversation_id IN (${batch.map(() => '?').join(',')}) ORDER BY checked_at DESC, id`, batch);
+      result.push(...rows.map(row => parse(row.payload)));
+    }
+    return result;
+  }
+
   async enqueueAutomatic(connection, checks) {
     const data = checks.map(check => [check.id, JSON.stringify(check)]);
     await connection.execute(`INSERT IGNORE INTO fap_automatic_checks (id, payload, available_at)

@@ -1,5 +1,6 @@
 import { messageCounts } from './message-counts.js';
 import { AppError } from './errors.js';
+import { supportsFapIndicator, pendingFapResult } from './fap-indicators.js';
 
 export const CODE_RULES_VERSION = 'pulso-code-v5-2026-11-03';
 const assistant = m => ['humano', 'bot'].includes(m.actor);
@@ -74,6 +75,7 @@ const definitions = {
 };
 
 export function supportsCodeVariable(variable) {
+  if (supportsFapIndicator(variable)) return true;
   const definition = definitions[variable.id];
   return !!definition && definition[0] === variable.method && definition[1] === variable.type;
 }
@@ -165,6 +167,7 @@ export function evaluateCodeVariables(conversation, variables) {
     return memo.get(id);
   }
   return variables.map(variable => {
+    if (supportsFapIndicator(variable)) return pendingFapResult(variable, conversation.country);
     if (!supportsCodeVariable(variable)) throw new AppError(422, `La variable ${variable.id} aún no tiene una regla de código implementada.`, 'UNSUPPORTED_VARIABLE');
     return structuredClone(evaluate(variable.id));
   });

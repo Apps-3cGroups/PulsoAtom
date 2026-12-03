@@ -30,6 +30,7 @@ function MarkCard({ variable, messageCount, selected, onSelectFlag, onShowFlag }
   const classification = classificationOf(variable);
   const source = variable.kind === 'refuted' ? 'Refutado por humano'
     : variable.kind === 'human' || variable.origin === 'human' ? 'Flag humano'
+      : variable.result?.integration === 'fap' ? 'Verificado en FA Procesos'
       : variable.historical ? 'Coincidencia histórica de ambos modelos' : variable.dualDetected ? 'Detectado por ambos modelos' : 'Detectado por la IA';
   return <div className={`message-sidebar-flag${selected ? ' message-sidebar-flag-selected' : ''}`}>
     <button type="button"
@@ -162,6 +163,6 @@ export default function ConversationTranscript({ conversation, index, eligibleFl
           : 'Las marcas sin mensaje vinculable conservan su revisión. No hay una cita asociada a un mensaje disponible.'}</p>}
       </aside>
     </div>
-    <footer className="message-workspace-footer"><span>{conversation.demo ? 'Transcripción sintética para demostración' : 'Mensajes de la conversación original'}</span><span>Flags automáticos por coincidencia de ambos modelos · Revisión humana identificada</span></footer>
+    <footer className="message-workspace-footer"><span>{conversation.demo ? 'Transcripción sintética para demostración' : 'Mensajes de la conversación original'}</span><span>Flags por coincidencia de modelos{conversation.variables?.some(v => v.enabledInEvaluation && v.result.integration === 'fap') ? ' o verificación en FAP' : ''} · Revisión humana identificada</span></footer>
   </section>;
 }

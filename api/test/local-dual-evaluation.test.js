@@ -4,6 +4,7 @@ import { createState } from '../src/data/seed.js';
 import { registryFromEnv } from '../src/model-registry.js';
 import { runEvaluationBatch, resumeEvaluationBatch } from '../src/evaluation-service.js';
 import { conversationView } from '../src/domain.js';
+import { enqueueFapAfterEvaluation } from '../src/fap-automatic-review.js';
 
 const FLAG = 'cliente_amenazo_cancelar_pedido';
 const SECOND_FLAG = 'cliente_queja_precio';
@@ -47,7 +48,7 @@ test('la consulta a OneLake se encola al guardar la segunda evaluación, despué
   const { state, store } = fixture();
   const shortage = 'faltante_agotado';
   const products = 'productos_solicitados';
-  state.catalog.forEach(v => { v.active = [shortage, products].includes(v.id); });
+  state.catalog.forEach(v => { v.active = [shortage, products, 'asistente_no_registro_faltante_agotado'].includes(v.id); });
   state.conversations = state.conversations.slice(0, 1);
   const [conversation] = state.conversations;
   conversation.sourceDocumentId = '100';
@@ -84,6 +85,14 @@ test('la consulta a OneLake se encola al guardar la segunda evaluación, despué
   assert.equal(check.productName, 'Tirzepatida 5 mg');
   assert.equal(check.evaluationIds.length, 2);
   assert.equal(check.agreed, false);
+  assert.ok(state.evaluations.every(e => e.results.find(r => r.variableId === 'asistente_no_registro_faltante_agotado')?.integration === 'fap'));
+  const disabledJob = structuredClone(job);
+  disabledJob.catalogVersions.find(ref => ref.id === 'asistente_no_registro_faltante_agotado').active = false;
+  delete state.fapAutomaticChecks;
+  assert.equal(enqueueFapAfterEvaluation(state, disabledJob, conversation), false);
+  assert.equal(state.fapAutomaticChecks, undefined);
+  delete disabledJob.fapChecklistVersion;
+  assert.equal(enqueueFapAfterEvaluation(state, disabledJob, conversation), true, 'Los lotes previos conservan la consulta del piloto que ya tenían habilitada.');
 });
 
 test('five conversations receive independent Clef/Gemma results through Gateway; partial replies and retries never inflate consensus', async () => {

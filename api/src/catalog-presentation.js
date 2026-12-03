@@ -1,5 +1,6 @@
 import { supportsCodeVariable } from './code-evaluator.js';
 import { supportsAiVariable } from './evaluator.js';
+import { isFapIndicator, supportsFapIndicator, fapAvailabilityReason } from './fap-indicators.js';
 
 // Presentation is derived from the saved definition, never from today's catalog.
 export function classificationOf(variable) {
@@ -9,6 +10,11 @@ export function classificationOf(variable) {
 }
 
 export function catalogAvailability(variable) {
+  if (isFapIndicator(variable.id) && !variable.retired) {
+    const canActivate = supportsFapIndicator(variable);
+    return { status: canActivate ? 'available' : 'pending', canActivate,
+      reason: canActivate ? fapAvailabilityReason : 'Este indicador requiere fase 2, tipo Flag y método IA + código.', integration: 'fap' };
+  }
   const pending = {
     primera_respuesta_humano_mayor_5_min: 'Pendiente de configurar el horario de atención por país.',
     varios_humanos_atendieron: 'Atom aún no entrega la identidad del agente en cada mensaje.',

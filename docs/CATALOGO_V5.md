@@ -14,7 +14,7 @@ Fuente: `Catalogo_variables_calidad_contact_center_v5_26.11.03_v2.xlsx`, hoja Ca
 | Calculados | 3 |
 | Total | 93 |
 
-La fase 1 habilita 64 variables: 49 IA, 10 código y 5 cálculo. Fases 2 y 3 quedan inactivas. El catálogo distingue habilitación de disponibilidad. Las integraciones y reglas no implementadas no se pueden activar desde filas, lotes ni formularios; el backend también impide su ejecución.
+La fase 1 habilita 64 variables: 49 IA, 10 código y 5 cálculo. Fases 2 y 3 quedan inactivas por defecto. Los dos indicadores de omisión de registro en FAP de fase 2 ya admiten activación para Honduras, según [Indicadores FAP](INDICADORES_FAP.md). El catálogo distingue habilitación de disponibilidad. Las demás integraciones y reglas no implementadas no se pueden activar desde filas, lotes ni formularios; el backend también impide su ejecución.
 
 Pendientes explícitos de fase 1:
 
@@ -22,7 +22,7 @@ Pendientes explícitos de fase 1:
 - Varios humanos atendieron: falta identidad de agente por mensaje; nunca se infiere del asesor actual.
 - Botones no usados: faltan botones ofrecidos y seleccionados.
 
-El motor no evalúa multimedia ni introduce fuentes externas nuevas. Código y cálculo se ejecutan una vez por conversación, antes de las llamadas a modelos, resolviendo sus dependencias internamente. Las tres variables pendientes no bloquean las restantes.
+El motor no evalúa multimedia. Código y cálculo se ejecutan una vez por conversación, antes de las llamadas a modelos, resolviendo sus dependencias internamente. FAP conserva un resultado pendiente en la evaluación y resuelve su estado externo al consultar el portal, usando verificaciones guardadas. Las tres variables pendientes no bloquean las restantes.
 
 ## Histórico y puesta en funcionamiento
 

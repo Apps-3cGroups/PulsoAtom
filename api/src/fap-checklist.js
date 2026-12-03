@@ -1,0 +1,89 @@
+import { sourceFingerprint } from './evaluation-context.js';
+import { fapIndicators, pendingFapResult } from './fap-indicators.js';
+import { visibleFapChecks } from './fap-shortage-pilot.js';
+
+const hour = 3600000;
+const reasons = {
+  nombre_del_faltante_sin_identificar: 'Falta identificar un único producto para verificarlo en FA Procesos.',
+  vinculo_de_fa_sin_verificar: 'Falta confirmar el vínculo entre el autor del mensaje y el usuario de FA Procesos.',
+  ventana_abierta: 'El plazo de 48 horas para registrar el faltante sigue abierto.',
+  nombre_sin_coincidencia: 'No hubo coincidencias por nombre; eso no confirma una omisión.',
+  cobertura_de_bi_sin_confirmar: 'Falta confirmar la cobertura completa de BI para la ventana de 48 horas.',
+  error_de_consulta: 'La consulta a FA Procesos falló; el indicador sigue pendiente.',
+  consulta_truncada: 'La consulta a FA Procesos está incompleta; el indicador sigue pendiente.',
+  coincidencia_automatica_por_revisar: 'Hay coincidencias posibles; confirma el producto y el registro en la verificación de FA Procesos.',
+};
+const text = value => typeof value === 'string' && !!value.trim();
+
+// A persisted decision must still refer to this source, author mapping, model
+// evidence and product scope. Do not turn missing or stale records into zeros.
+function proven(row, type, mappings) {
+  const mapping = mappings.find(m => m.id === row.mappingId);
+  if (!mapping?.active || mapping.country !== 'HN' || mapping.version !== row.mappingVersion
+    || mapping.faUsername !== row.faUsername || String(mapping.atomAdvisorId) !== String(row.atomAdvisorId)) return false;
+  const start = Date.parse(row.reportedAt), end = start + 48 * hour, checked = Date.parse(row.checkedAt);
+  if (!Number.isFinite(start) || !Number.isFinite(checked) || Date.parse(row.deadline) !== end
+    || checked < start || !text(row.requestId) || !text(row.scope?.unit)
+    || (!text(row.scope.regionalProductCode) && !text(row.scope.productLookup))) return false;
+  if (row.status === 'registrado') {
+    const entered = Date.parse(row.enteredAt);
+    return text(row.recordId) && text(row.report?.branch || row.scope.branch)
+      && Number.isFinite(entered) && entered >= start && entered <= end && entered <= checked
+      && (row.origin !== 'automatic' || row.agreed === true);
+  }
+  const coverage = row.coverage;
+  const publishedThrough = Math.floor((checked - 6 * hour) / (24 * hour)) * 24 * hour + 6 * hour;
+  return row.status === 'omision_confirmada' && row.origin !== 'automatic'
+    && row.flagId === Object.keys(fapIndicators).find(id => fapIndicators[id].type === type)
+    && text(row.scope.regionalProductCode) && text(coverage?.reference)
+    && coverage.type === type && coverage.unit === row.scope.unit
+    && (!coverage.branch || coverage.branch === row.scope.branch)
+    && checked >= end && end < publishedThrough
+    && Date.parse(coverage.from) <= start && Date.parse(coverage.through) >= end
+    && Date.parse(coverage.through) <= publishedThrough;
+}
+
+export function fapChecklistResult({ variable, conversation, evaluation, checks = [], mappings = [] }) {
+  const pending = reason => pendingFapResult(variable, conversation.country, reason);
+  if (conversation.country !== 'HN') return pending();
+  if (!evaluation || evaluation.sourceHash !== sourceFingerprint(conversation)) {
+    return pending('Hace falta una evaluación de la versión actual de la conversación antes de verificar FAP.');
+  }
+  const { type, dependency } = fapIndicators[variable.id];
+  const base = evaluation.results.find(r => r.variableId === dependency);
+  const cells = base?.comparison?.cells || [];
+  const usable = cells.filter(c => c.identityVerified && c.sourceHash === evaluation.sourceHash
+    && !c.error && !c.result?.error && !c.result?.codeRule && c.result?.status === 'evaluado');
+  const finish = (value, reason, rows = []) => ({ ...pending(), status: 'evaluado', value, reason,
+    evidence: value === 1 ? [...new Map(rows.map(row => {
+      const message = conversation.messages.find(m => m.id === row.messageId);
+      return [message.id, { messageId: message.id, quote: message.text }];
+    })).values()] : [],
+    verification: { source: 'fap', caseIds: rows.map(r => r.id), requestIds: [...new Set(rows.map(r => r.requestId))],
+      checkedAt: rows.map(r => r.checkedAt).sort().at(-1) || null } });
+  if (cells.length === 2 && usable.length === 2 && new Set(usable.map(c => `${c.provider}:${c.model}`)).size === 2
+    && usable.every(c => c.result.value === 0)) {
+    return finish(0, 'Ambos modelos descartaron este tipo de faltante; no hay una omisión de registro que verificar.');
+  }
+  const positive = usable.filter(c => c.result.value === 1);
+  const messageIds = [...new Set(positive.flatMap(c => c.result.evidence || []).map(e => e.messageId))];
+  if (!messageIds.length) return pending('La detección del faltante todavía no tiene evidencia suficiente para verificar su registro.');
+  const messages = conversation.messages.filter(m => messageIds.includes(m.id) && m.actor === 'humano');
+  if (messages.length !== messageIds.length) return pending('La verificación requiere identificar al asesor humano que informó el faltante.');
+  const evaluationIds = new Set(cells.map(c => c.evaluationId).filter(Boolean));
+  const rows = visibleFapChecks(checks.filter(row => row.type === type && row.conversationId === conversation.id
+    && row.documentId === conversation.sourceDocumentId && row.sourceHash === evaluation.sourceHash
+    && messages.some(m => m.id === row.messageId && m.timestamp === row.reportedAt)
+    && row.evaluationIds?.some(id => evaluationIds.has(id))));
+  const confirmed = rows.filter(row => proven(row, type, mappings));
+  const omissions = confirmed.filter(row => row.status === 'omision_confirmada');
+  if (omissions.length) return finish(1, 'FA Procesos no tiene el registro del faltante dentro de las 48 horas. La consulta y la cobertura completa de BI están confirmadas.', omissions);
+  if (rows.length && confirmed.length === rows.length && rows.every(row => row.status === 'registrado')
+    && messageIds.every(id => rows.some(row => row.messageId === id))) {
+    return finish(0, 'Los faltantes detectados tienen registros verificados en FA Procesos dentro de las 48 horas.', confirmed);
+  }
+  const unresolved = rows.find(row => !confirmed.includes(row));
+  return pending(reasons[unresolved?.reason] || (unresolved && unresolved.status !== 'pendiente'
+    ? 'La evidencia o el vínculo de FA cambió o está incompleto. Vuelve a verificar el caso.'
+    : 'Pendiente de verificar todos los productos y mensajes del faltante en FA Procesos.'));
+}

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { AppError } from './errors.js';
 import { latestVerdict, sourceFingerprint, wasExposed, ensureEvaluationState } from './evaluation-context.js';
 import { evaluationMatchesProfile, evaluationMatchesPrompt } from './operational-evaluation.js';
+import { isFapIndicator } from './fap-indicators.js';
 
 export function findComparison(state, id) {
   const sample = (state.comparisons || []).find(c => c.id === id);
@@ -17,7 +18,7 @@ export function sampleVariables(state, sample) {
     return v;
   });
 }
-const isFlag = v => v.type === 'Flag' && ['IA', 'IA + código'].includes(v.method);
+const isFlag = v => v.type === 'Flag' && !isFapIndicator(v.id) && ['IA', 'IA + código'].includes(v.method);
 export function sampleSummary(state, sample, userId) {
   const job = state.jobs.find(j => j.id === sample.jobId);
   return { id: sample.id, name: sample.name, createdAt: sample.createdAt, demo: sample.demo,
