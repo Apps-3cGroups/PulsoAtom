@@ -22,7 +22,7 @@
 .summary-page.summary-month .not-evaluated-legend { font-size: calc(11px * var(--font-scale, 1)); }
 .summary-page.summary-month .not-evaluated-legend i { width: 12px; height: 12px; }
 .compact-summary-map {
-  --compact-label: 190px; flex: 1; min-height: 0; overflow: hidden; padding: 0 12px 2px;
+  --compact-label: 190px; flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 0 12px 2px;
   font-variant-numeric: tabular-nums;
 }
 .compact-map-head, .compact-country-title, .compact-agent-row { display: grid; grid-template-columns: var(--compact-label) minmax(0, 1fr); }

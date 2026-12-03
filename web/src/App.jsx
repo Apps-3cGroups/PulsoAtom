@@ -43,6 +43,7 @@ function Portal({ user, onLogout }) {
   return <div className={`app-shell ${location.pathname === '/' || location.pathname === '/activas' || location.pathname.startsWith('/comparacion') ? 'summary-shell' : ''}`}><header className="topbar"><NavLink to="/" aria-label="Pulso, ir al resumen"><Brand /></NavLink><nav aria-label="Navegación principal">{links.map(([path, label]) => <NavLink key={path} to={path} end={path === '/'} className={secondaryNavigationPaths.has(path) ? 'secondary-nav-link' : undefined}>{label}</NavLink>)}</nav><div className="topbar-right"><span className="historical-status"><span className="status-dot" /> Histórico</span><Dropdown menu={{ items: [{ key: 'role', label: user.role === 'admin' ? 'Administrador · Todos los países' : 'Supervisor · Todos los países', disabled: true }, { type: 'divider' }, { key: 'logout', label: 'Cerrar sesión', icon: <LogoutOutlined />, onClick: logout }] }} trigger={['click']}><Button type="text" className="user-button" aria-label="Menú de usuario"><Avatar size={27} icon={<UserOutlined />} /><span>{user.role === 'admin' ? 'Administrador' : 'Supervisor'}</span><DownOutlined /></Button></Dropdown></div></header>{bootstrap?.mode === 'demo' && <div className="demo-banner"><span className="demo-pill">DEMO</span><span>Conversaciones de ejemplo. Los cambios se guardan solo en esta demostración.</span><span className="demo-banner-date">Última carga: {dateText(bootstrap.metadata.lastLoadedAt)}</span></div>}<main className="workspace">{bootstrapRequest.error ? <ErrorState error={bootstrapRequest.error} retry={bootstrapRequest.reload} /> : !bootstrap ? <LoadingState /> : <PortalContext.Provider value={{ user, bootstrap, refreshBootstrap: bootstrapRequest.reload }}><PortalRoutes /></PortalContext.Provider>}</main><footer className="app-footer"><span>{bootstrap?.mode === 'demo' ? 'DEMO · ' : ''}Sin conexión en tiempo real</span></footer></div>;
 }
 export default function App() {
+  const navigate = useNavigate();
   const [user, setUser] = useState(null);
   const [meta, setMeta] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -58,5 +59,11 @@ export default function App() {
   const fontScale = normalizeFontScale(meta?.appearance?.fontScale);
   const portalTheme = useMemo(() => appearanceTheme(fontScale), [fontScale]);
   const setAppearance = appearance => setMeta(current => ({ ...current, appearance: { fontScale: normalizeFontScale(appearance?.fontScale) } }));
-  return <AppearanceProvider fontScale={fontScale} setAppearance={setAppearance}><ConfigProvider locale={esES} theme={portalTheme}><AntApp>{loading ? <LoadingState fullScreen /> : error ? <div className="boot-loading"><Brand /><ErrorState error={error} retry={() => setRetry(n => n + 1)} /></div> : user ? <Portal user={user} onLogout={() => setUser(null)} /> : <Login meta={meta} onLogin={setUser} />}</AntApp></ConfigProvider></AppearanceProvider>;
+  const completeLogin = nextUser => {
+    // A fresh sign-in always starts at Resumen. Restoring an existing session
+    // above still preserves deep links and their filters.
+    navigate({ pathname: '/', search: '', hash: '' }, { replace: true });
+    setUser(nextUser);
+  };
+  return <AppearanceProvider fontScale={fontScale} setAppearance={setAppearance}><ConfigProvider locale={esES} theme={portalTheme}><AntApp>{loading ? <LoadingState fullScreen /> : error ? <div className="boot-loading"><Brand /><ErrorState error={error} retry={() => setRetry(n => n + 1)} /></div> : user ? <Portal user={user} onLogout={() => setUser(null)} /> : <Login meta={meta} onLogin={completeLogin} />}</AntApp></ConfigProvider></AppearanceProvider>;
 }

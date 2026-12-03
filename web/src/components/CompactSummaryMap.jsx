@@ -24,7 +24,9 @@ export default function CompactSummaryMap({ groups, days, visible, variable, cla
       const headerHeight = map.current.querySelector('.compact-map-head')?.getBoundingClientRect().height || 0;
       const countryHeight = [...map.current.querySelectorAll('.compact-country-title')].reduce((sum, title) => sum + title.getBoundingClientRect().height, 0);
       const available = map.current.clientHeight - headerHeight - countryHeight - 2;
-      const next = { slots: compactDaySlots(timeline.current.clientWidth, days.length), rowHeight: Math.max(fontScale > 1 ? 22 * fontScale : 2, Math.min(22, available / Math.max(1, rowCount))) };
+      // Dense months scroll once rows reach a readable height; squeezing them
+      // further makes labels and conversation hit areas overlap adjacent rows.
+      const next = { slots: compactDaySlots(timeline.current.clientWidth, days.length), rowHeight: Math.max(fontScale > 1 ? 22 * fontScale : 14, Math.min(22, available / Math.max(1, rowCount))) };
       setLayout(current => current.slots === next.slots && current.rowHeight === next.rowHeight ? current : next);
     };
     const observer = new ResizeObserver(measure);
