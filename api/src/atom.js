@@ -262,10 +262,10 @@ export class AtomReader {
     }
     return { conversations, countries: [...countriesById.values()].sort((a, b) => a.name.localeCompare(b.name, 'es')), loadedAt: new Date().toISOString() };
   }
-  async hydrateOverview(conversations, evaluatedIds) {
+  async hydrateOverview(conversations, evaluatedIds, fapConversationIds = new Set()) {
     const missing = [], keys = new Map();
     for (const c of conversations.filter(c => evaluatedIds.has(c.id))) {
-      const key = c.sourceDocumentHash && digest([c.id, c.sourceDocumentId, c.sourceDocumentHash, c.country, c.completed, c.client.name, c.agent.id, c.agent.name]);
+      const key = c.sourceDocumentHash && digest([c.id, c.sourceDocumentId, c.sourceDocumentHash, c.country, c.completed, c.client.name, c.agent.id, c.agent.name, fapConversationIds.has(c.id)]);
       keys.set(c.id, key);
       if (!key || !this.overviewCache.has(key)) missing.push(c.id);
     }
@@ -283,13 +283,16 @@ export class AtomReader {
         if (!complete) throw new AppError(409, 'El origen cambió durante la lectura. Actualiza la pantalla.', 'SOURCE_CHANGED');
         // Do not attach messages from a different document than the selected metadata.
         if (complete.sourceDocumentId !== c.sourceDocumentId || complete.sourceDocumentHash !== c.sourceDocumentHash || complete.country !== c.country || complete.completed !== c.completed || complete.client.name !== c.client.name || complete.agent.name !== c.agent.name || complete.agent.id !== c.agent.id) throw new AppError(409, 'El documento cambió durante la lectura. Actualiza la pantalla.', 'SOURCE_CHANGED');
-        cached = { media: complete.media, fingerprint: sourceFingerprint(complete) };
+        cached = { media: complete.media, fingerprint: sourceFingerprint(complete),
+          // External verification needs the original human message, not the
+          // entire transcript. Other summaries keep their compact source view.
+          fapMessages: fapConversationIds.has(c.id) ? complete.messages.filter(m => m.actor === 'humano') : [] };
         if (key) {
           this.overviewCache.set(key, cached);
           while (this.overviewCache.size > 10000) this.overviewCache.delete(this.overviewCache.keys().next().value);
         }
       }
-      const hydrated = { ...c, media: cached.media };
+      const hydrated = { ...c, media: cached.media, ...(fapConversationIds.has(c.id) && { messages: cached.fapMessages }) };
       rememberSourceFingerprint(hydrated, cached.fingerprint);
       return hydrated;
     });

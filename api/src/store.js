@@ -11,6 +11,7 @@ import { requireReviewSelection, applyReviewSelection } from './review-selection
 import { AdvisorMappingStore } from './advisor-mapping-store.js';
 import { FapShortagePilotStore } from './fap-shortage-pilot-store.js';
 import { discoverFapPilot } from './fap-shortage-pilot.js';
+import { isFapIndicator } from './fap-indicators.js';
 
 export class DemoStore {
   constructor(filename) { this.filename = filename; this.queue = Promise.resolve(); }
@@ -460,7 +461,7 @@ export class AtomHistoryStore {
       this.reader.read({ conversationIds }),
     ]);
     // Keep the selected metadata and its members from the same initial read.
-    return applyReviewSelection(this.attach({ ...state, reviewSelection: selection }, source), id);
+    return this.attachFapVerification(applyReviewSelection(this.attach({ ...state, reviewSelection: selection }, source), id));
   }
   async readForNavigation(query, { activeOnly = false, summaryOnly = false, now = new Date() } = {}) {
     if (query.reviewSelection) return this.readReviewSelection(query.reviewSelection);
@@ -469,9 +470,12 @@ export class AtomHistoryStore {
     const source = await this.reader.readOverview(query, { activeOnly, settings: scheduling?.settings, now });
     const state = await this.base.readNavigation(source.conversations.map(c => c.id), { summaryOnly: summaryOnly && !query.modelProfileId });
     const evaluatedIds = new Set(state.evaluations.map(e => e.conversationId));
-    source.conversations = await this.reader.hydrateOverview(source.conversations, evaluatedIds);
+    const hondurasIds = new Set(source.conversations.filter(c => c.country === 'HN').map(c => c.id));
+    const fapIds = new Set(state.evaluations.filter(e => hondurasIds.has(e.conversationId)
+      && e.catalogVersions?.some(ref => ref.active && isFapIndicator(ref.id))).map(e => e.conversationId));
+    source.conversations = await this.reader.hydrateOverview(source.conversations, evaluatedIds, fapIds);
     if (activeOnly) state.jobs = [...new Map([...state.jobs, ...scheduling.jobs].map(j => [j.id, j])).values()];
-    const attached = this.attach(state, source);
+    const attached = await this.attachFapVerification(this.attach(state, source));
     this.navigationViewCache ||= new Map();
     enableNavigationSummaryCache(attached, this.navigationViewCache, this.base.navigationRevisions);
     return attached;
@@ -479,7 +483,17 @@ export class AtomHistoryStore {
   async readIngestionSnapshot(run) { return this.reader.readIngestionSnapshot(run); }
   async readWithConversations({ fresh = false, conversationIds } = {}) {
     const [state, source] = await Promise.all([this.base.read(), this.reader.read({ fresh, ...(conversationIds !== undefined ? { conversationIds } : {}) })]);
-    return this.attach(state, source);
+    return this.attachFapVerification(this.attach(state, source));
+  }
+  async attachFapVerification(state) {
+    const ids = state.conversations.filter(c => c.country === 'HN').map(c => c.id);
+    if (!ids.length || !this.fapShortagePilot?.readForConversations) return state;
+    const [checks, mappings] = await Promise.all([
+      this.fapShortagePilot.readForConversations(ids), this.advisorMappings.list(),
+    ]);
+    state.fapShortageReviews = checks;
+    state.advisorMappings = mappings;
+    return state;
   }
   attach(state, source) {
     ensureEvaluationState(state);

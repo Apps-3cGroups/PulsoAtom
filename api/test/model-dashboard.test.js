@@ -59,6 +59,20 @@ test('cohorte idéntica, tiempos por conversación y cobertura con denominador h
   assert.equal(result.metrics[0].accuracy, null);
   assert.equal(result.flags, undefined);
 });
+test('external FAP indicators never inflate AI coverage, missing answers or denominators', () => {
+  const state = fixture();
+  const before = modelDashboard(state, registry);
+  const id = 'asistente_no_registro_faltante_agotado';
+  state.catalogVersions.push({ itemId: id, version: 1, snapshot: { id, name: id, type: 'Flag', method: 'IA + código', phase: 2 } });
+  state.jobs[0].catalogVersions.push({ id, version: 1, active: true });
+  for (const evaluation of state.evaluations) {
+    evaluation.catalogVersions.push({ id, version: 1, active: true });
+    evaluation.results.push({ variableId: id, status: 'no_evaluado', value: null, codeRule: 'pulso-fap-v1', integration: 'fap' });
+  }
+  const after = modelDashboard(state, registry);
+  assert.deepEqual(after.metrics, before.metrics);
+  assert.equal(after.cohort.flagsMin, before.cohort.flagsMin);
+});
 test('respuestas parciales, abstenciones y errores no desaparecen del denominador', () => {
   const state = fixture();
   state.evaluations[0].results[0] = { variableId: 'f1', status: 'no_evaluado', value: null };

@@ -3,6 +3,7 @@ import { hasCompleteLocalModelPair, operationalConsensus } from './operational-e
 import { fapPilotWindow } from './fap-shortage-pilot.js';
 import { fapNameWindow, fapReportTime, findAdvisorFapByName } from './services/advisor-fap-shortages.js';
 import { normalizeFapProductName } from './services/fap-product-name.js';
+import { fapIndicators } from './fap-indicators.js';
 
 const shortageTypes = { faltante_no_manejado: 'no_manejado', faltante_agotado: 'agotado' };
 const hour = 3600000;
@@ -40,6 +41,9 @@ export function enqueueFapAfterEvaluation(state, job, conversation) {
   for (const result of evaluation.results) {
     const type = shortageTypes[result.variableId];
     if (!type || !result.comparison?.cells?.length) continue;
+    const indicatorId = Object.keys(fapIndicators).find(id => fapIndicators[id].type === type);
+    // Respect the version frozen for this job; catalog edits affect new work.
+    if (job.fapChecklistVersion === 1 && !job.catalogVersions?.some(ref => ref.id === indicatorId && ref.active)) continue;
     const cells = result.comparison.cells;
     const detections = cells.filter(cell => cell.result?.status === 'evaluado' && cell.result.value === 1
       && !cell.error && !cell.result.error && !cell.result.codeRule);

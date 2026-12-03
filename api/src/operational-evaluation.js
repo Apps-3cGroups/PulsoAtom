@@ -1,4 +1,5 @@
 import { sourceFingerprint } from './evaluation-context.js';
+import { isFapIndicator } from './fap-indicators.js';
 
 export function evaluationMatchesPrompt(evaluation, task, job) {
   if (!job?.promptSnapshot) return true;
@@ -143,7 +144,7 @@ const publicError = error => error ? { code: /^[A-Z][A-Z0-9_]{0,79}$/.test(error
 const publicResult = result => result?.error ? { ...result, error: publicError(result.error) } : result;
 
 function modelReview(state, anchor, { profile, task, evaluation, provenance = 'operational' }, index) {
-  const refs = (anchor.catalogVersions || []).filter(ref => ref.active && ['IA', 'IA + código'].includes(
+  const refs = (anchor.catalogVersions || []).filter(ref => ref.active && !isFapIndicator(ref.id) && ['IA', 'IA + código'].includes(
     catalogVersion(state, ref.id, ref.version, index)?.snapshot?.method));
   const results = refs.flatMap(ref => evaluation?.results?.filter(r => r.variableId === ref.id) || []);
   const evaluatedCount = results.filter(r => r.status === 'evaluado' && !r.error).length;
@@ -199,6 +200,7 @@ export function operationalEvaluation(state, anchor, index) {
     const type = first.type || definition?.type;
     // Numeric metrics and categorical/list descriptors never enter binary voting.
     if (['Métrica', 'Descriptor'].includes(type)) return available.find(r => r.status === 'evaluado' && !r.error) || first;
+    if (first.integration === 'fap') return { ...first, comparison: { codeOnly: true, label: 'Verificación en FA Procesos · sin votos de IA', cells: [] } };
     if (['Código', 'Cálculo'].includes(first.method || definition?.method)) return { ...first, comparison: { codeOnly: true, label: 'Calculado por Pulso · sin votos de IA', cells: [] } };
     const cells = evaluations.map(({ profile, task, evaluation }) => {
       // Matching global hashes do not replace the item's enabled/version check.

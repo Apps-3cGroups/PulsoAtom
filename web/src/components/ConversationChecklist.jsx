@@ -10,7 +10,9 @@ import { canReviewVariable, nextReviewAction, reviewActions } from './ReviewModa
 import { classificationOf, flagVariables, unmarkedResultLabel, displayedVariableKind } from '../services/flags';
 import { evidenceMessageLookup } from '../services/messageFlags';
 
-const resultLabel = v => v.kind === 'refuted' ? 'Refutado por humano' : v.kind === 'human' ? 'Levantado por humano'
+const resultLabel = v => v.result.integration === 'fap' ? v.result.status === 'no_evaluado' ? 'Pendiente de verificación en FAP'
+  : v.result.value === 1 ? 'Omisión confirmada en FAP' : v.result.verification?.checkedAt ? 'Registro verificado en FAP' : 'Sin faltante que verificar'
+  : v.kind === 'refuted' ? 'Refutado por humano' : v.kind === 'human' ? 'Levantado por humano'
   : v.historicalAutomaticFlagVisible ? 'Coincidencia histórica de ambos modelos' : v.kind ? (v.dualDetected ? 'Detectado por ambos modelos' : 'Flag guardado')
     : v.result.error ? 'Error técnico de evaluación' : v.result.status === 'no_evaluado' ? 'Sin datos o contexto suficientes' : unmarkedResultLabel(v);
 const evidenceList = value => Array.isArray(value) ? value : value ? [value] : [];
@@ -24,7 +26,8 @@ export default function ConversationChecklist({ conversation, includeAll, onShow
   const [unavailable, setUnavailable] = useState(includeAll);
   const catalog = flagVariables(conversation.variables);
   const visible = catalog.filter(v => (!family || v.family === family) && (classification === 'all' || classificationOf(v) === classification)
-    && (!onlyMarked || displayedVariableKind(v)) && (unavailable || displayedVariableKind(v) || v.result.error || (conversation.evaluated ? v.result.status === 'evaluado' : v.enabledInEvaluation)));
+    && (!onlyMarked || displayedVariableKind(v)) && (unavailable || displayedVariableKind(v) || v.result.error
+      || (v.enabledInEvaluation && v.result.integration === 'fap') || (conversation.evaluated ? v.result.status === 'evaluado' : v.enabledInEvaluation)));
   const groups = [...new Set(visible.filter(v => classificationOf(v) !== 'positive').map(v => v.family))].map(name => ({ name, variables: visible.filter(v => v.family === name && classificationOf(v) !== 'positive') }));
   const positives = visible.filter(v => classificationOf(v) === 'positive');
   if (positives.length) groups.push({ name: 'Resultados positivos', variables: positives, positive: true });
@@ -62,6 +65,10 @@ export function ConversationFlagDetails({ conversation, variable: v, index, onSh
     {v.review && <div className="flag-human-record"><b>{v.review.action === 'refutar' ? 'Refutación humana' : 'Flag humano'}</b><p>{v.review.comment}</p><small>{v.review.authorName} · {clock.date(v.review.createdAt)} · {clock.time(v.review.createdAt)}{v.verdict?.id === v.review.id ? ` · ${v.verdict.mode === 'blind' ? 'A ciegas' : 'Asistido'}` : ''}</small></div>}
     {!conversation.rawModelView && v.verdict && v.verdict.id !== v.review?.id && <div className="review-note"><b>Dictamen: {{ present: 'evento presente', absent: 'evento ausente', insufficient: 'contexto insuficiente', reverted: 'revertido' }[v.verdict.outcome]}</b><p>{v.verdict.comment}</p><small>{v.verdict.authorName} · {clock.date(v.verdict.createdAt)} · {v.verdict.mode === 'blind' ? 'A ciegas' : 'Asistido'}</small></div>}
     {v.result.error && <Alert showIcon type="warning" message="Esta variable tuvo un error técnico" description={v.result.reason} />}
+    {v.result.integration === 'fap' && <Alert type="info" showIcon message="Verificación en FA Procesos"
+      description={<>Este resultado proviene de la verificación de faltantes. Para revisarlo, usa «Validar faltante» en el detalle de la conversación.
+        {v.result.verification?.checkedAt && <> Última consulta: {clock.dateTime(v.result.verification.checkedAt)}.</>}
+        {v.result.verification?.requestIds?.length > 0 && <> Referencia: {v.result.verification.requestIds.join(', ')}.</>}</>} />}
     {comparison ? <FlagModelComparison variable={v} demo={conversation.demo} /> : <><div className="flag-criterion"><b>Criterio evaluado</b><p>{catalogText(v.definition)}</p>{v.condition && <p>{catalogText(v.condition)}</p>}</div><p className="muted">{v.result.reason || 'Sin justificación registrada.'}</p>{v.result.comparison?.codeOnly && <p className="muted">Resultado calculado por código; no representa dos votos de IA.</p>}</>}
     {savedEvidence.length > 0 && <section className="flag-linked-messages" aria-label="Evidencia guardada"><h3>Evidencia guardada</h3>{savedEvidence.map(({ evidence, source }, position) => {
       const message = resolveEvidence(evidence);
