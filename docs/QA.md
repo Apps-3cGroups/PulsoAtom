@@ -94,9 +94,3 @@ El tema es claro, como se solicitó. La barra “En curso” del prototipo se re
 2. Implementar el evaluador y el procesador diario con evidencia y versiones.
 3. Pasar el histórico de la carga completa a consultas paginadas e incrementales.
 4. Validar el diseño en dispositivos reales y monitorear tiempos y errores de la integración.
-
-## Integración de flags en vivo — 2 de diciembre de 2026
-
-Adaptación desde main `a0d7c36` al Gateway y a los perfiles Clef/Gemma actuales. Suite completa del API: **808 pruebas, 808 aprobadas**. Incluye recepción HTTP, idempotencia, aislamiento por cliente/país, identidad del lector, recuperación de reservas, reintentos y cambios durante la inferencia; Gateway chat y Clef SystemOne; prompts guardados, consenso dual, fallos parciales y configuración dinámica; consultas MySQL acotadas y conservación del histórico. También se validaron referencias internas de ambas especificaciones OpenAPI y `git diff --check`.
-
-Las pruebas usan modelos, respuestas de Gateway y conexiones de almacenamiento simulados. No constituyen una prueba de latencia/capacidad del servidor real ni aplican la migración. La activación requiere `009_live_integration.sql`, credencial del consumidor y `PULSO_LIVE_ENABLED=true`. La cola de chats espera mientras el lote histórico usa los modelos.

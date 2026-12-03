@@ -3,15 +3,11 @@ import { parseCountryTimezones } from './conversation-timezone.js';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { normalizeBasePath } from './basePath.js';
-import { parseIntegrationClients } from './integration-auth.js';
-import { liveConfigFromEnv } from './live-config.js';
 
 export const apiRoot = fileURLToPath(new URL('../', import.meta.url));
 dotenv.config({ path: path.join(apiRoot, '.env'), quiet: true });
 const bool = (value, fallback = false) => value === undefined ? fallback : value === 'true';
 export const config = {
-  integrationClients: parseIntegrationClients(process.env.PULSO_INTEGRATION_CLIENTS || '[]'),
-  live: liveConfigFromEnv(process.env),
   demo: bool(process.env.DEMO_MODE, true),
   basePath: normalizeBasePath(process.env.BASE_PATH || '/pulsoAtom'),
   host: process.env.API_HOST || '127.0.0.1',
