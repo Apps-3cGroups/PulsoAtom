@@ -18,6 +18,9 @@
   --demo-bg: #f0eedf; --demo-ink: #726644; --shadow: 0 12px 40px #24442e08;
 }
 * { box-sizing: border-box; }
+/* Body-portaled tooltips can temporarily overflow the viewport. Reserving the
+   scrollbar gutter keeps the centered summary and its hover targets in place. */
+html { scrollbar-gutter: stable; }
 html, body, #root { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink); }
 body { font-size: calc(13px * var(--font-scale, 1)); -webkit-font-smoothing: antialiased; }
 button, input, textarea, select { font: inherit; }
