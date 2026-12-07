@@ -1,6 +1,6 @@
 import { digest, selectedEvaluation, sourceFingerprint } from './evaluation-context.js';
 import { hasCompleteLocalModelPair, operationalConsensus } from './operational-evaluation.js';
-import { normalizeFapProductName } from './services/fap-product-name.js';
+import { normalizeFapProductName, hasIdentifiedFapProductName } from './services/fap-product-name.js';
 import { fapIndicators } from './fap-indicators.js';
 import { FAP_POLICY_VERSION, fapCountryUnits } from './fap-policy.js';
 import { verifyImmediateFap } from './fap-immediate-review.js';
@@ -15,7 +15,7 @@ function productMention(evaluations, messages, evidence) {
     const result = evaluation.results.find(row => row.variableId === 'productos_solicitados' && row.status === 'evaluado' && !row.error);
     if (!Array.isArray(result?.value)) continue;
     for (const name of result.value) {
-      if (typeof name !== 'string' || name.length > 160) continue;
+      if (typeof name !== 'string' || name.length > 160 || !hasIdentifiedFapProductName(name)) continue;
       const normalized = normalizeFapProductName(name);
       if (normalized.length >= 3) requested.set(normalized, name.trim());
     }

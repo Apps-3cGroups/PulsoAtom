@@ -6,7 +6,7 @@ Cambio del 7 de diciembre de 2026: después de completar la evaluación operativ
 
 - **Registrado / 0**: coincidencia única y exacta, dentro del período consultado. Todos los mensajes detectados deben estar resueltos para descartar la omisión.
 - **Sin registro al consultar / 1**: ambos modelos coinciden en el faltante y mensaje, existe producto identificado y vínculo activo del autor, y la consulta trazable, completa y sin truncamiento no devuelve coincidencias. Es un resultado al corte de consulta sobre los datos disponibles en FA, no una certificación de cobertura de BI.
-- **Pendiente / null**: falta identidad, producto, configuración regional o consenso; existe una coincidencia aproximada o ambigua; o falla la consulta o sus datos son incompletos.
+- **Pendiente / null**: falta identidad, producto, configuración regional o consenso; una descripción genérica como «el medicamento» o «las tabletas de 20 mg» no identifica un producto; existe una coincidencia aproximada o ambigua; o falla la consulta o sus datos son incompletos.
 - **Sin faltante / 0**: ambos modelos descartaron ese tipo de faltante.
 
 Se conservan los dos indicadores del catálogo: `asistente_no_registro_faltante_agotado` y `asistente_no_registro_faltante_no_manejado`. El dato externo no se envía a los modelos para que adivinen el registro y no altera sus métricas de acuerdo.

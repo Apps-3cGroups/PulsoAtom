@@ -2,6 +2,7 @@ import { sourceFingerprint } from './evaluation-context.js';
 import { fapIndicators, pendingFapResult } from './fap-indicators.js';
 import { visibleFapChecks } from './fap-shortage-pilot.js';
 import { immediateFapReason } from './fap-policy.js';
+import { hasIdentifiedFapProductName } from './services/fap-product-name.js';
 
 const hour = 3600000;
 const reasons = {
@@ -28,7 +29,7 @@ function proven(row, type, mappings, country) {
   const start = Date.parse(row.reportedAt), checked = Date.parse(row.checkedAt);
   if (row.policyVersion === 2) {
     if (row.country !== country || !Number.isFinite(start) || !Number.isFinite(checked) || checked < start
-      || !text(row.requestId) || !text(row.scope?.unit) || (!text(row.scope.regionalProductCode) && !text(row.scope.productLookup))
+      || !text(row.requestId) || !text(row.scope?.unit) || (!text(row.scope.regionalProductCode) && !hasIdentifiedFapProductName(row.scope.productLookup))
       || row.query?.complete !== true || Date.parse(row.query.from) !== start || Date.parse(row.query.through) !== checked
       || !Number.isInteger(row.query.matchCount) || (row.origin === 'automatic' && !row.agreed)) return false;
     if (row.status === 'registrado') {

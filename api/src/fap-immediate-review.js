@@ -3,7 +3,7 @@ import { fapIndicators } from './fap-indicators.js';
 import { FAP_POLICY_VERSION } from './fap-policy.js';
 import { fapPilotWindow } from './fap-shortage-pilot.js';
 import { findAdvisorFapImmediate, fapReportTime } from './services/advisor-fap-shortages.js';
-import { normalizeFapProductName } from './services/fap-product-name.js';
+import { normalizeFapProductName, hasIdentifiedFapProductName } from './services/fap-product-name.js';
 import { AppError } from './errors.js';
 
 export async function verifyImmediateFap({ check, mapping, unit, repository, country,
@@ -27,7 +27,7 @@ export async function verifyImmediateFap({ check, mapping, unit, repository, cou
   Object.assign(outcome, { atomAdvisorId: mapping.atomAdvisorId, mappingId: mapping.id,
     mappingVersion: mapping.version, faUsername: mapping.faUsername });
   if (!unit) return pending('unidad_del_pais_sin_configurar');
-  if (!check.productName && !regionalProductCode) return pending('nombre_del_faltante_sin_identificar');
+  if (!regionalProductCode && !hasIdentifiedFapProductName(check.productName)) return pending('nombre_del_faltante_sin_identificar');
   if (origin === 'automatic' && !check.agreed) return pending('deteccion_sin_consenso');
   let result;
   try {
