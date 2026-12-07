@@ -30,6 +30,7 @@ function MarkCard({ variable, messageCount, selected, onSelectFlag, onShowFlag }
   const classification = classificationOf(variable);
   const source = variable.kind === 'refuted' ? 'Refutado por humano'
     : variable.kind === 'human' || variable.origin === 'human' ? 'Flag humano'
+      : variable.result?.integration === 'onelake-price' ? 'Comparado con el precio actual de OneLake'
       : variable.result?.integration === 'fap' ? 'Verificado en FA Procesos'
       : variable.historical ? 'Coincidencia histórica de ambos modelos' : variable.dualDetected ? 'Detectado por ambos modelos' : 'Detectado por la IA';
   return <div className={`message-sidebar-flag${selected ? ' message-sidebar-flag-selected' : ''}`}>
@@ -151,7 +152,7 @@ export default function ConversationTranscript({ conversation, index, eligibleFl
       </div>
       <aside className="message-flags-sidebar" aria-label="Flags de la conversación">
         <header className="message-flags-sidebar-heading"><h3>Flags de la conversación</h3><span>{index.markedVariables.length}</span></header>
-        <p className="message-flags-sidebar-hint">{conversation.sourceChanged || conversation.evaluation?.sourceChanged ? 'Selecciona un flag para resaltar los mensajes cuya cita guardada coincide. Las respuestas originales de ambos modelos siguen en su revisión.' : 'Selecciona un flag para resaltar sus mensajes. Abre su revisión para ver la evidencia de cada modelo.'}</p>
+        <p className="message-flags-sidebar-hint">{conversation.sourceChanged || conversation.evaluation?.sourceChanged ? 'Selecciona un flag para resaltar los mensajes cuya cita guardada coincide. La evidencia original sigue en su revisión.' : 'Selecciona un flag para resaltar sus mensajes. Abre su revisión para ver el criterio y la evidencia.'}</p>
         {!sidebarGroups.length ? <EmptyState title={hasChangedEvaluation(conversation) ? noVisibleFlagsLabel(conversation) : "Sin marcas publicadas"} description={hasChangedEvaluation(conversation) ? "Puedes consultar los resultados individuales en Modelos y en el checklist." : "Puedes leer la conversación y añadir un flag humano cuando corresponda."} />
           : sidebarGroups.map(group => <section className={`message-flag-group message-flag-group-${group.classification}`} key={group.classification} aria-label={group.label}>
             <h4>{group.label}<span>{group.variables.length}</span></h4>
@@ -163,6 +164,6 @@ export default function ConversationTranscript({ conversation, index, eligibleFl
           : 'Las marcas sin mensaje vinculable conservan su revisión. No hay una cita asociada a un mensaje disponible.'}</p>}
       </aside>
     </div>
-    <footer className="message-workspace-footer"><span>{conversation.demo ? 'Transcripción sintética para demostración' : 'Mensajes de la conversación original'}</span><span>Flags por coincidencia de modelos{conversation.variables?.some(v => v.enabledInEvaluation && v.result.integration === 'fap') ? ' o verificación en FAP' : ''} · Revisión humana identificada</span></footer>
+    <footer className="message-workspace-footer"><span>{conversation.demo ? 'Transcripción sintética para demostración' : 'Mensajes de la conversación original'}</span><span>Flags con evidencia verificable · Revisión humana identificada</span></footer>
   </section>;
 }

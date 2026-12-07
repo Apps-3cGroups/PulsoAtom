@@ -1,6 +1,7 @@
 import { supportsCodeVariable } from './code-evaluator.js';
 import { supportsAiVariable } from './evaluator.js';
 import { isFapIndicator, supportsFapIndicator, fapAvailabilityReason } from './fap-indicators.js';
+import { isPriceIndicator, supportsPriceIndicator, priceAvailabilityReason } from './price-policy.js';
 
 // Presentation is derived from the saved definition, never from today's catalog.
 export function classificationOf(variable) {
@@ -10,6 +11,11 @@ export function classificationOf(variable) {
 }
 
 export function catalogAvailability(variable) {
+  if (isPriceIndicator(variable.id) && !variable.retired) {
+    const canActivate = supportsPriceIndicator(variable);
+    return { status: canActivate ? 'available' : 'pending', canActivate, integration: 'onelake-price',
+      reason: canActivate ? priceAvailabilityReason : 'Este indicador requiere fase 2, tipo Flag y método IA + código.' };
+  }
   if (isFapIndicator(variable.id) && !variable.retired) {
     const canActivate = supportsFapIndicator(variable);
     return { status: canActivate ? 'available' : 'pending', canActivate,
