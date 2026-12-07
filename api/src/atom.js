@@ -212,9 +212,21 @@ export class AtomReader {
         sourceDocumentHash: row.Sha256 || null, ingestionBatchId: row.IdLoteIngesta == null ? null : String(row.IdLoteIngesta),
         ingestionStartedAt: optionalIso(row.IngestaInicioUtc) })) };
   }
-  async readOverview(query = {}, { activeOnly = false, settings, now = new Date(), metadataOnly = false } = {}) {
+  async readOverviewCountries() {
+    const { conversations: c, documents: d, countries: p } = this.tables;
+    const [rows] = await this.pool.query(`SELECT DISTINCT p.ISO_Code2 AS code FROM ${p} p
+      INNER JOIN ${c} c ON c.CodigoPais = p.CodigoPais
+      INNER JOIN ${d} d ON d.IdDocumento = c.IdDocumentoVigente AND d.Estado = 'LISTO'
+      ORDER BY p.ISO_Code2`);
+    return rows.map(row => row.code).filter(Boolean);
+  }
+  async readOverview(query = {}, { activeOnly = false, settings, now = new Date(), metadataOnly = false, conversationIds } = {}) {
     const { conversations: c, documents: d, countries: p, agents: a, channels: ch, batches: b, events: e } = this.tables;
     const where = [], values = [];
+    if (conversationIds) {
+      if (!conversationIds.length) return { conversations: [], countries: [], loadedAt: new Date().toISOString() };
+      where.push(`c.IdConversacion IN (${conversationIds.map(() => '?').join(',')})`); values.push(...conversationIds);
+    }
     const countries = query.countries || (query.country ? [query.country] : []);
     if (countries.length) { where.push(`p.ISO_Code2 IN (${countries.map(() => '?').join(',')})`); values.push(...countries); }
     const dateColumn = query.dateBasis === 'started' ? 'c.FechaInicioUtc' : 'c.FechaUltimaActividadUtc';

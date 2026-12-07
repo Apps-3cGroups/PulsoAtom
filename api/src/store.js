@@ -571,9 +571,7 @@ export class AtomHistoryStore {
   async readIngestionSnapshot(run) { return this.reader.readIngestionSnapshot(run); }
   async readModelDashboard(query = {}) {
     if (!this.base.readJobConversationIds || !this.reader.readOverview) return this.readWithConversations();
-    const [scheduling, source] = await Promise.all([
-      this.readSchedulerState({ summaryOnly: true }), this.reader.readOverview({}, { metadataOnly: true }),
-    ]);
+    const scheduling = await this.readSchedulerState({ summaryOnly: true });
     // The dashboard period is the job date, not conversation activity. Keep all
     // job/profile choices while hydrating only cases in the requested period.
     const from = query.from && localMidnight(query.from, this.reader.timezone).getTime();
@@ -587,7 +585,15 @@ export class AtomHistoryStore {
         && (!query.jobId || job.id === query.jobId);
     });
     const ids = await this.base.readJobConversationIds(jobs.map(job => job.id));
-    const state = await this.base.readNavigation(ids, { dashboardOnly: true });
+    // Global country choices need only their codes, not metadata for every
+    // conversation ever loaded. Provenance still reads every selected source.
+    const scopedSource = typeof this.reader.readOverviewCountries === 'function';
+    const [state, source, countries] = await Promise.all([
+      this.base.readNavigation(ids, { dashboardOnly: true }),
+      this.reader.readOverview({}, { metadataOnly: true, ...(scopedSource ? { conversationIds: ids } : {}) }),
+      scopedSource ? this.reader.readOverviewCountries() : null,
+    ]);
+    if (countries) state.dashboardCountries = countries;
     source.conversations = await this.reader.hydrateOverview(source.conversations,
       new Set(state.evaluations.map(e => e.conversationId)));
     // Even jobs without a completed answer contribute model choices in this view.
