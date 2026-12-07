@@ -40,3 +40,11 @@ node api/scripts/benchmark-portal-queries.js --conversation=28523 --from=2026-12
 ```
 
 Las selecciones guardadas conservan la validación completa de su manifiesto. Las consultas a servicios externos (Gateway/OneLake) siguen dependiendo del tiempo de respuesta de esos servicios.
+
+## Comprobación publicada en navegador
+
+Después del despliegue de PR #122, dos recargas completas de `/conversacion/28523` mostraron la conversación en 4,293 s y 3,618 s. Se midió desde el inicio de la recarga hasta la presencia del encabezado del asesor; la comprobación visual confirmó los 20 mensajes y los controles de evaluación. Incluye navegación y carga del portal, no solamente la consulta de datos. Frente a los 101 s reportados por el usuario, la reducción observada es de aproximadamente 96 %; no representa una garantía para todas las conexiones.
+
+El comparativo de modelos usa además una proyección específica que elimina instrucciones congeladas y copias de reintentos, conservando la respuesta original de IA de las reglas híbridas. Sus cachés están separadas de Resumen y del detalle completo. Las opciones globales y la validación de procedencia de los complementos históricos se conservan. Las pruebas comparan las métricas completas, incluido un resultado híbrido cuyo valor original difiere del publicado.
+
+Validación final con la proyección del comparativo: 802/802 pruebas del API aprobadas.

@@ -15,7 +15,8 @@ export function jsonRemoveProjection(payload, expression) {
       const projected = structuredClone(value);
       const keepEvidence = expression.includes("IN ('faltante_agotado', 'faltante_no_manejado')")
         && ['faltante_agotado', 'faltante_no_manejado'].includes(projected?.variableId);
-      if (projected && typeof projected === 'object') for (const key of ['reason', ...(!keepEvidence ? ['evidence'] : []), 'aiResult']) delete projected[key];
+      const omitted = ['reason', ...(!keepEvidence ? ['evidence'] : []), ...(expression.includes("'$.aiResult'") ? ['aiResult'] : [])];
+      if (projected && typeof projected === 'object') for (const key of omitted) delete projected[key];
       return { _summaryPosition: index + 1, _summaryValue: projected };
     }).reverse(); // MySQL aggregation order is deliberately not assumed.
   }

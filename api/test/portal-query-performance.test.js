@@ -10,6 +10,8 @@ import { conversationView, filteredConversations, listQuerySchema } from '../src
 import { newToken, tokenHash } from '../src/auth.js';
 import { modelDashboard } from '../src/model-dashboard.js';
 import { sourceFingerprint } from '../src/evaluation-context.js';
+import { navigationSummaryProjection, decodeNavigationSummary } from '../src/navigation-projection.js';
+import { jsonRemoveProjection } from './fixtures/navigation-projection.js';
 
 test('detail reads one fresh source and its complete evaluations without joining a full-history read', async () => {
   const initial = createState(true), conversation = initial.conversations[0];
@@ -139,15 +141,22 @@ test('dashboard scoping uses job dates and retains identical metrics, global cou
       state.evaluations.push({ id: evaluationId, taskId: evaluationId, jobId: id, conversationId: id,
         purpose: 'operational', profileId: profile.id, provider: profile.provider, model: profile.model, modelConfiguration: profile,
         catalogVersions: refs, ...context, durationMs: 1000 + i * 1000,
-        results: [{ variableId: 'flag', status: 'evaluado', value: i }] });
+        promptSnapshot: { text: 'Large frozen instructions' },
+        results: [{ variableId: 'flag', status: 'evaluado', value: i, codeRule: true,
+          aiResult: { status: 'evaluado', value: 1 - i } }] });
     });
   }
   const queries = [];
   const base = {
     readSchedulerState: async () => structuredClone(state),
     readJobConversationIds: async ids => { queries.push(ids); return state.tasks.filter(t => ids.includes(t.jobId)).map(t => t.conversationId); },
-    readNavigation: async ids => ({ ...structuredClone(state),
-      tasks: state.tasks.filter(t => ids.includes(t.conversationId)), evaluations: state.evaluations.filter(e => ids.includes(e.conversationId)) }),
+    readNavigation: async (ids, options) => {
+      assert.deepEqual(options, { dashboardOnly: true });
+      const scoped = structuredClone(state);
+      for (const key of ['evaluations', 'tasks']) scoped[key] = scoped[key].filter(row => ids.includes(row.conversationId))
+        .map(row => decodeNavigationSummary(key, jsonRemoveProjection(row, navigationSummaryProjection(key, { preserveAiResult: true }))));
+      return scoped;
+    },
   };
   const reader = { timezone: 'America/Tegucigalpa',
     readOverview: async () => ({ conversations: state.conversations.map(c => ({ ...c, messages: [] })), countries: [], loadedAt: 'now' }),
@@ -160,5 +169,7 @@ test('dashboard scoping uses job dates and retains identical metrics, global cou
   const { generatedAt: a, ...expected } = modelDashboard(state, registry, query);
   const { generatedAt: b, ...actual } = modelDashboard(scoped, registry, query);
   assert.equal(expected.cohort.conversations, 1);
+  assert.equal(actual.metrics[0].detected, 1);
+  assert.equal(scoped.evaluations[0].promptSnapshot, undefined);
   assert.deepEqual(actual, expected);
 });
