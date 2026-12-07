@@ -7,6 +7,7 @@ import { verifyImmediateFap } from '../src/fap-immediate-review.js';
 import { fixture } from './fixtures/fap-state.js';
 import { sourceFingerprint } from '../src/evaluation-context.js';
 import { FapShortagePilotStore } from '../src/fap-shortage-pilot-store.js';
+import { hasIdentifiedFapProductName } from '../src/services/fap-product-name.js';
 
 const ID = 'asistente_no_registro_faltante_agotado';
 const env = { GATEWAY_BASE_URL: 'https://gateway.example.invalid', GATEWAY_PORTAL_KEY: 'portal-pulso', AGENT_SHARED_TOKEN: 'test-only-synthetic-token' };
@@ -97,6 +98,25 @@ test('sin vínculo activo, país configurado o consenso no se consulta ni se inv
   await execute({ check: { ...check, agreed: false } });
   assert.equal(calls, 0);
   assert.ok(writes.every(row => row.status === 'pendiente'));
+});
+test('una descripción genérica queda pendiente sin consultar ni sostener un flag guardado', async () => {
+  for (const name of ['el medicamento', 'ESTE PRODUCTO', 'las tabletas de 20 mg', 'lo solicitado', '']) {
+    assert.equal(hasIdentifiedFapProductName(name), false);
+    const f = fixture(ID, 'SV'), rows = [];
+    await verifyImmediateFap({ check: { ...f.row, productName: name, agreed: true }, country: 'SV',
+      mapping: f.state.advisorMappings[0], unit: 'FE', now: new Date(f.row.checkedAt),
+      lookup: async () => { assert.fail('Una categoría no debe consultarse como producto.'); },
+      repository: { async save(decisions) { rows.push(...decisions); } } });
+    assert.equal(rows[0].status, 'pendiente');
+    assert.equal(rows[0].reason, 'nombre_del_faltante_sin_identificar');
+    Object.assign(f.row, { policyVersion: 2, country: 'SV', agreed: true, origin: 'automatic',
+      scope: { unit: 'FE', productLookup: name },
+      query: { complete: true, from: f.row.reportedAt, through: f.row.checkedAt, matchCount: 0 } });
+    assert.equal(f.result().result.value, null);
+  }
+  for (const name of ['Carvedi-Denk 6.25mg 30 Tabletas', 'Paracetamol', 'Crema Nivea', 'Tirzepatida 5 mg']) {
+    assert.equal(hasIdentifiedFapProductName(name), true);
+  }
 });
 test('el cambio de origen antes de procesar invalida la comprobación en cola', async () => {
   const f = fixture(ID, 'SV'), check = { ...f.row, sourceHash: sourceFingerprint(f.c) };

@@ -5,6 +5,19 @@ export function normalizeFapProductName(value) {
     .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
+// Pronouns, categories and presentations alone do not identify a product.
+// Require a name/ingredient beyond words such as "el medicamento" or "tabletas".
+const genericProductTerms = new Set(('el la los las un una unos unas este esta estos estas ese esa esos esas aquel aquella '
+  + 'mi mis su sus lo mismo misma mismos mismas de del para por con sin y o en al que me le se '
+  + 'producto productos medicamento medicamentos medicina medicinas farmaco farmacos articulo articulos '
+  + 'tratamiento tratamientos pastilla pastillas tableta tabletas comprimido comprimidos capsula capsulas '
+  + 'ampolla ampollas inyeccion inyecciones jarabe jarabes crema cremas gel geles gota gotas unguento ungüento '
+  + 'locion lociones frasco frascos caja cajas sobre sobres unidad unidades oral orales mg g mcg ml l ui '
+  + 'solicitado solicitada solicitados solicitadas mencionado mencionada mencionados mencionadas').split(' '));
+export function hasIdentifiedFapProductName(value) {
+  return normalizeFapProductName(value).split(' ').some(term => /\p{L}/u.test(term) && !genericProductTerms.has(term));
+}
+
 function oneEditApart(left, right) {
   if (Math.abs(left.length - right.length) > 1) return false;
   const different = left.split('').findIndex((letter, index) => letter !== right[index]);
