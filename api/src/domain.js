@@ -10,6 +10,7 @@ import { operationalConsensus, hasCompleteLocalModelPair, hasVerifiedHistoricalM
 import { navigationSummaryCache } from './navigation-cache.js';
 import { supportsFapIndicator } from './fap-indicators.js';
 import { fapChecklistResult } from './fap-checklist.js';
+import { normalizeSearchText } from './search-text.js';
 
 export const catalogFields = z.object({
   name: z.string().trim().min(3).max(160), family: z.string().trim().min(3).max(120),
@@ -163,7 +164,7 @@ export const listQuerySchema = z.object({
   completion: z.enum(['both', 'all']).optional(),
   page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(15),
 }).refine(q => !q.from || !q.to || q.from <= q.to, 'La fecha inicial no puede ser posterior a la final.');
-const normalize = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const normalize = normalizeSearchText;
 const displayDateOf = (conversation, basis) => conversation.reviewSelectionDate || (basis === 'started' ? conversation.startedDate || conversation.date : conversation.activityDate || conversation.date);
 const displayTimeOf = (conversation, basis) => conversation.reviewSelectionAt || (basis === 'started' ? conversation.startedAt : conversation.activityAt || conversation.lastActivityAt || conversation.startedAt);
 export function filteredConversations(state, query, textSearch = false) {
@@ -176,7 +177,7 @@ export function filteredConversations(state, query, textSearch = false) {
     if (query.q) {
       const needle = normalize(query.q);
       const haystack = normalize([view.id, view.client.name, view.client.code, view.client.phoneLast4, view.agent.name, ...view.topics, ...view.marks.map(m => m.name)].join(' '));
-      const message = textSearch ? c.messages.find(m => normalize(m.text).includes(needle)) : null;
+      const message = textSearch ? state.searchMatches?.get(c.id) || c.messages.find(m => normalize(m.text).includes(needle)) : null;
       if (!haystack.includes(needle) && !message) return null;
       view.excerpt = message ? { text: message.text, messageId: message.id, actor: message.actor } : null;
     }

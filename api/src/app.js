@@ -230,7 +230,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   });
   app.get(`${prefix}/catalog`, async (req, res) => {
     const q = z.object({ q: z.string().max(300).optional(), family: z.string().max(120).optional(), type: z.enum(['Flag', 'Métrica', 'Descriptor', 'Calculado']).optional(), phase: z.coerce.number().int().min(1).max(3).optional(), active: z.enum(['true', 'false']).optional(), page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(200).default(25) }).parse(req.query);
-    const state = await store.read();
+    const state = store.readCatalog ? await store.readCatalog() : await store.read();
     const normalized = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const catalog = currentCatalog(state);
     const filtered = catalog.filter(v => (!q.q || normalized(`${v.name} ${v.variable} ${v.definition}`).includes(normalized(q.q))) && (!q.family || v.family === q.family) && (!q.type || v.type === q.type) && (!q.phase || v.phase === q.phase) && (!q.active || v.active === (q.active === 'true'))).sort((a, b) => a.order - b.order);
@@ -264,7 +264,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     res.json(result);
   });
   app.get(`${prefix}/catalog/:id/history`, async (req, res) => {
-    const state = await store.read();
+    const state = store.readCatalog ? await store.readCatalog(req.params.id) : await store.read();
     if (!state.catalog.some(v => v.id === req.params.id)) throw new AppError(404, 'Variable no encontrada.');
     res.json({ items: state.catalogVersions.filter(v => v.itemId === req.params.id).reverse() });
   });
@@ -304,7 +304,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     const query = listQuerySchema.parse({ ...req.query, pageSize: req.query.pageSize || 12 });
     const figures = activeFiguresSchema.parse(req.query.figures);
     if (query.modelProfileId && req.user.role !== 'admin') throw new AppError(403, 'La consulta por modelo está disponible solo en administración.', 'FORBIDDEN');
-    const state = store.readForNavigation ? await store.readForNavigation(query, { activeOnly: true }) : await readHistory();
+    const state = store.readForNavigation ? await store.readForNavigation(query, { activeOnly: true, summaryOnly: true }) : await readHistory();
     const reasons = new Map(state.conversations.map(c => [c.id, activeReason(c, state.settings)]));
     const active = { ...state, conversations: state.conversations.filter(c => reasons.get(c.id)) };
     const conversations = activeConversations(filteredConversations(active, query), figures).sort(activePriorityOrder);
@@ -330,17 +330,19 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   const list = (search = false) => async (req, res) => {
     const query = listQuerySchema.parse(req.query);
     if (query.modelProfileId && req.user.role !== 'admin') throw new AppError(403, 'La consulta por modelo está disponible solo en administración.', 'FORBIDDEN');
-    const state = query.reviewSelection ? await readSelectedHistory(query.reviewSelection) : await readHistory();
+    const state = query.reviewSelection ? await readSelectedHistory(query.reviewSelection)
+      : store.readForNavigation ? await store.readForNavigation(query, { summaryOnly: true, textSearch: search }) : await readHistory();
     const items = filteredConversations(state, query, search);
     await expose(state, req.user.id, state.conversations.filter(c => items.slice((query.page - 1) * query.pageSize, query.page * query.pageSize).some(v => v.id === c.id)), query.modelProfileId);
-    res.json({ items: items.slice((query.page - 1) * query.pageSize, query.page * query.pageSize), total: items.length, page: query.page, pageSize: query.pageSize, reviewSelection: query.reviewSelection ? publicReviewSelection(state) : null });
+    await sendNavigationJson(req, res, { items: items.slice((query.page - 1) * query.pageSize, query.page * query.pageSize), total: items.length, page: query.page, pageSize: query.pageSize, reviewSelection: query.reviewSelection ? publicReviewSelection(state) : null });
   };
   app.get(`${prefix}/conversations`, list());
   app.get(`${prefix}/search`, list(true));
   app.get(`${prefix}/conversations/:id`, async (req, res) => {
     const query = listQuerySchema.parse(req.query);
     if (query.modelProfileId && req.user.role !== 'admin') throw new AppError(403, 'La consulta por modelo está disponible solo en administración.', 'FORBIDDEN');
-    const state = query.reviewSelection ? await readSelectedHistory(query.reviewSelection) : await readHistory();
+    const state = query.reviewSelection ? await readSelectedHistory(query.reviewSelection)
+      : store.readConversation ? await store.readConversation(req.params.id) : await readHistory();
     const conversation = state.conversations.find(c => c.id === req.params.id);
     if (!conversation) throw new AppError(404, 'No se encontró esta conversación.', 'NOT_FOUND');
     await expose(state, req.user.id, [conversation], query.modelProfileId);
@@ -351,7 +353,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     }
     // Read-only daily figures are separate from the original saved evaluation.
     detail.dailyMetrics = conversationDailyMetrics(conversation, { timezone: config.timezone });
-    res.json({ conversation: detail, reviewSelection: query.reviewSelection ? publicReviewSelection(state) : null });
+    await sendNavigationJson(req, res, { conversation: detail, reviewSelection: query.reviewSelection ? publicReviewSelection(state) : null });
   });
   app.post(`${prefix}/conversations/:id/reviews`, async (req, res) => {
     const input = reviewSchema.parse(req.body);
@@ -360,7 +362,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   });
   app.get(`${prefix}/evaluations`, requireAdmin, async (_req, res) => {
     await recoverEvaluationJobs(store);
-    const state = await store.read();
+    const state = store.readEvaluationMonitor ? await store.readEvaluationMonitor() : await store.read();
     const dualAvailable = localDualAvailable(state);
     res.json({ status: status(state), settings: state.settings,
       jobs: state.jobs.map(job => ({ ...job, modelProgress: evaluationModelProgress(state, job) })),

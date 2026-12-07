@@ -1,0 +1,22 @@
+-- Covering indexes for portal metadata, without reading model answers or retry buffers.
+SET SESSION lock_wait_timeout = 10;
+SET @pulso_read_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='evaluations' AND COLUMN_NAME='profile_directory_key'), 'SELECT 1', 'ALTER TABLE evaluations ADD COLUMN profile_directory_key VARCHAR(400) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin GENERATED ALWAYS AS (CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload, ''$.profileId'')) = ''STRING'' AND JSON_UNQUOTE(JSON_EXTRACT(payload, ''$.profileId'')) <> '''') THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload, ''$.modelConfiguration.configurationHash'')) = ''STRING'' AND JSON_UNQUOTE(JSON_EXTRACT(payload, ''$.modelConfiguration.configurationHash'')) <> '''') THEN CONCAT(JSON_UNQUOTE(JSON_EXTRACT(payload, ''$.profileId'')), ''@'', JSON_UNQUOTE(JSON_EXTRACT(payload, ''$.modelConfiguration.configurationHash''))) ELSE JSON_UNQUOTE(JSON_EXTRACT(payload, ''$.profileId'')) END ELSE CONCAT(''legacy:'', CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload, ''$.model'')) = ''STRING'' AND JSON_UNQUOTE(JSON_EXTRACT(payload, ''$.model'')) <> '''') THEN JSON_UNQUOTE(JSON_EXTRACT(payload, ''$.model'')) WHEN JSON_EXTRACT(payload, ''$.demo'') = TRUE THEN ''demo'' ELSE ''unknown'' END) END) VIRTUAL, ALGORITHM=INPLACE, LOCK=NONE');
+PREPARE pulso_read_stmt FROM @pulso_read_ddl;
+EXECUTE pulso_read_stmt;
+DEALLOCATE PREPARE pulso_read_stmt;
+SET @pulso_read_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='evaluation_tasks' AND COLUMN_NAME='profile_key'), 'SELECT 1', 'ALTER TABLE evaluation_tasks ADD COLUMN profile_key VARCHAR(160) GENERATED ALWAYS AS (JSON_UNQUOTE(JSON_EXTRACT(payload, ''$.profile.id''))) VIRTUAL, ALGORITHM=INPLACE, LOCK=NONE');
+PREPARE pulso_read_stmt FROM @pulso_read_ddl;
+EXECUTE pulso_read_stmt;
+DEALLOCATE PREPARE pulso_read_stmt;
+SET @pulso_read_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='evaluation_tasks' AND COLUMN_NAME='status_key'), 'SELECT 1', 'ALTER TABLE evaluation_tasks ADD COLUMN status_key VARCHAR(32) GENERATED ALWAYS AS (JSON_UNQUOTE(JSON_EXTRACT(payload, ''$.status''))) VIRTUAL, ALGORITHM=INPLACE, LOCK=NONE');
+PREPARE pulso_read_stmt FROM @pulso_read_ddl;
+EXECUTE pulso_read_stmt;
+DEALLOCATE PREPARE pulso_read_stmt;
+SET @pulso_read_ddl = IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='evaluations' AND INDEX_NAME='ix_evaluations_profile_directory'), 'SELECT 1', 'ALTER TABLE evaluations ADD INDEX ix_evaluations_profile_directory (profile_directory_key, sequence_id), ALGORITHM=INPLACE, LOCK=NONE');
+PREPARE pulso_read_stmt FROM @pulso_read_ddl;
+EXECUTE pulso_read_stmt;
+DEALLOCATE PREPARE pulso_read_stmt;
+SET @pulso_read_ddl = IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='evaluation_tasks' AND INDEX_NAME='ix_tasks_monitor'), 'SELECT 1', 'ALTER TABLE evaluation_tasks ADD INDEX ix_tasks_monitor (job_key, profile_key, status_key), ALGORITHM=INPLACE, LOCK=NONE');
+PREPARE pulso_read_stmt FROM @pulso_read_ddl;
+EXECUTE pulso_read_stmt;
+DEALLOCATE PREPARE pulso_read_stmt;
