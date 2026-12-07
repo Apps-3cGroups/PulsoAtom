@@ -49,9 +49,10 @@ test('result ordinals preserve duplicates, negatives, abstentions, errors and ma
   assert.deepEqual(decodeNavigationSummary('evaluations', { results: null }), { results: null });
 });
 
-test('summary and full navigation caches never share truncated evaluation, task or job records', async () => {
+test('summary, dashboard and full navigation caches never share truncated evaluation, task or job records', async () => {
   const records = {
-    evaluations: { id: 'e', conversationId: 'c', jobId: 'j', promptSnapshot: { text: 'Original evaluation prompt' }, results: [] },
+    evaluations: { id: 'e', conversationId: 'c', jobId: 'j', promptSnapshot: { text: 'Original evaluation prompt' },
+      results: [{ variableId: 'hybrid', value: 1, codeRule: true, aiResult: { status: 'evaluado', value: 0 } }] },
     evaluation_tasks: { id: 't', conversationId: 'c', jobId: 'j', profileStates: { retained: 'Original retry state' } },
     evaluation_jobs: { id: 'j', runtimeConfiguration: { frozen: 'Original runtime' },
       promptSnapshot: { hash: 'h', profiles: { 'clef-local': { hash: 'p', text: 'Original job prompt' } } } },
@@ -72,6 +73,11 @@ test('summary and full navigation caches never share truncated evaluation, task 
   assert.equal(summary.evaluations[0].promptSnapshot, undefined);
   assert.equal(summary.tasks[0].profileStates, undefined);
   assert.equal(summary.jobs[0].runtimeConfiguration, undefined);
+  assert.equal(summary.evaluations[0].results[0].aiResult, undefined);
+  const dashboard = await store.readNavigation(['c'], { dashboardOnly: true });
+  assert.equal(dashboard.evaluations[0].promptSnapshot, undefined);
+  assert.equal(dashboard.tasks[0].profileStates, undefined);
+  assert.deepEqual(dashboard.evaluations[0].results[0].aiResult, records.evaluations.results[0].aiResult);
   const full = await store.readNavigation(['c']);
   assert.equal(full.evaluations[0].promptSnapshot.text, 'Original evaluation prompt');
   assert.equal(full.tasks[0].profileStates.retained, 'Original retry state');
@@ -79,6 +85,7 @@ test('summary and full navigation caches never share truncated evaluation, task 
   assert.equal(full.jobs[0].promptSnapshot.profiles['clef-local'].text, 'Original job prompt');
   const reads = queries.filter(sql => sql.startsWith('SELECT id,') && sql.includes(' AS payload ')).length;
   await store.readNavigation(['c'], { summaryOnly: true }); await store.readNavigation(['c']);
+  await store.readNavigation(['c'], { dashboardOnly: true });
   assert.equal(queries.filter(sql => sql.startsWith('SELECT id,') && sql.includes(' AS payload ')).length, reads);
 });
 

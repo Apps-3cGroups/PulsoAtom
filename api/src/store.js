@@ -327,15 +327,16 @@ export class MysqlStore {
   async readAutomationState() {
     return this.readSnapshot(connection => this.loadAutomationQueue(connection));
   }
-  async readSchedulerState() {
+  async readSchedulerState({ summaryOnly = false } = {}) {
     const [jobs, settings, policies] = await Promise.all([
-      this.pool.query('SELECT payload FROM evaluation_jobs ORDER BY sequence_id'),
+      this.pool.query(`SELECT ${summaryOnly ? navigationSummaryProjection('jobs') : 'payload'} AS payload FROM evaluation_jobs ORDER BY sequence_id`),
       this.pool.query('SELECT id, payload FROM portal_settings'),
       this.pool.query('SELECT payload FROM model_policies ORDER BY sequence_id'),
     ]);
     return { jobs: jobs[0].map(row => decode(row.payload)), modelPolicies: policies[0].map(row => decode(row.payload)), ...Object.fromEntries(settings[0].map(row => [row.id, decode(row.payload)])) };
   }
-  async readNavigation(conversationIds = [], { summaryOnly = false } = {}) {
+  async readNavigation(conversationIds = [], { summaryOnly = false, dashboardOnly = false } = {}) {
+    const compact = summaryOnly || dashboardOnly;
     // During an online rollout an index may still be waiting for a source transaction.
     // The JSON predicate is equivalent and keeps navigation available until it exists.
     if (!this.navigationColumns || Date.now() - this.navigationColumnsAt > 60000) {
@@ -355,7 +356,7 @@ export class MysqlStore {
         for (let offset = 0; offset < ids.length; offset += 10000) {
           const batch = ids.slice(offset, offset + 10000);
           const predicate = column === 'conversation_key' && !this.navigationColumns.has(tables[key]) ? "JSON_UNQUOTE(JSON_EXTRACT(payload, '$.conversationId'))" : column;
-          const projection = summaryOnly ? navigationSummaryProjection(key)
+          const projection = compact ? navigationSummaryProjection(key, { preserveAiResult: dashboardOnly })
             : key === 'tasks' ? "JSON_REMOVE(payload, '$.codeResults')" : 'payload';
           const cacheable = ['evaluations', 'tasks', 'comparisons', 'jobs'].includes(key);
           const fields = cacheable ? 'id, sequence_id, SHA2(CAST(payload AS CHAR), 256) AS revision' : 'sequence_id, payload';
@@ -363,19 +364,19 @@ export class MysqlStore {
           if (cacheable) {
             this.navigationCache ||= new Map(); this.navigationCacheBytes ||= 0;
             // A summary cache entry must never satisfy a later full detail read.
-            const cacheKey = row => `${summaryOnly ? 'summary' : 'full'}:${key}:${row.id}:${row.revision}`;
+            const cacheKey = row => `${dashboardOnly ? 'dashboard' : summaryOnly ? 'summary' : 'full'}:${key}:${row.id}:${row.revision}`;
             const values = new Map(rows.flatMap(row => this.navigationCache.has(cacheKey(row)) ? [[row.id, this.navigationCache.get(cacheKey(row)).value]] : []));
             const missing = rows.filter(row => !values.has(row.id));
             if (missing.length) {
               // Same repeatable-read snapshot as the revision query, including updates
               // to existing task/evaluation IDs. Never trust age or sequence alone.
               const revisions = new Map(missing.map(row => [row.id, row]));
-              const payloadBatchSize = summaryOnly ? 250 : missing.length;
+              const payloadBatchSize = compact ? 250 : missing.length;
               for (let start = 0; start < missing.length; start += payloadBatchSize) {
                 const selected = missing.slice(start, start + payloadBatchSize);
                 const [fresh] = await connection.query(`SELECT id, ${projection} AS payload FROM ${tables[key]} WHERE id IN (${selected.map(() => '?').join(',')})`, selected.map(row => row.id));
                 for (const row of fresh) {
-                  const value = summaryOnly ? decodeNavigationSummary(key, decode(row.payload)) : decode(row.payload);
+                  const value = compact ? decodeNavigationSummary(key, decode(row.payload)) : decode(row.payload);
                   const bytes = Buffer.byteLength(JSON.stringify(value));
                   this.navigationRevisions ||= new WeakMap(); this.navigationRevisions.set(value, revisions.get(row.id).revision);
                   values.set(row.id, value);
@@ -527,7 +528,7 @@ export class AtomHistoryStore {
   async readAutomationMonitorState() { return this.base.readAutomationMonitorState ? this.base.readAutomationMonitorState() : this.readAutomationState(); }
   async readAutomationSource(options) { return this.reader.readAutomationSource(options); }
   async readCountryCatalog() { return this.reader.readCountryCatalog(); }
-  async readSchedulerState() { return this.base.readSchedulerState ? this.base.readSchedulerState() : this.base.read(); }
+  async readSchedulerState(options) { return this.base.readSchedulerState ? this.base.readSchedulerState(options) : this.base.read(); }
   async recordExposures(exposures) {
     if (this.base.recordExposures) return this.base.recordExposures(exposures);
     return this.base.transaction(state => { for (const item of exposures) if (!state.exposures.some(e => e.id === item.id)) state.exposures.push(item); });
@@ -571,7 +572,7 @@ export class AtomHistoryStore {
   async readModelDashboard(query = {}) {
     if (!this.base.readJobConversationIds || !this.reader.readOverview) return this.readWithConversations();
     const [scheduling, source] = await Promise.all([
-      this.readSchedulerState(), this.reader.readOverview({}, { metadataOnly: true }),
+      this.readSchedulerState({ summaryOnly: true }), this.reader.readOverview({}, { metadataOnly: true }),
     ]);
     // The dashboard period is the job date, not conversation activity. Keep all
     // job/profile choices while hydrating only cases in the requested period.
@@ -586,7 +587,7 @@ export class AtomHistoryStore {
         && (!query.jobId || job.id === query.jobId);
     });
     const ids = await this.base.readJobConversationIds(jobs.map(job => job.id));
-    const state = await this.base.readNavigation(ids);
+    const state = await this.base.readNavigation(ids, { dashboardOnly: true });
     source.conversations = await this.reader.hydrateOverview(source.conversations,
       new Set(state.evaluations.map(e => e.conversationId)));
     // Even jobs without a completed answer contribute model choices in this view.
