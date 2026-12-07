@@ -48,3 +48,5 @@ Después del despliegue de PR #122, dos recargas completas de `/conversacion/285
 El comparativo de modelos usa además una proyección específica que elimina instrucciones congeladas y copias de reintentos, conservando la respuesta original de IA de las reglas híbridas. Sus cachés están separadas de Resumen y del detalle completo. Las opciones globales y la validación de procedencia de los complementos históricos se conservan. Las pruebas comparan las métricas completas, incluido un resultado híbrido cuyo valor original difiere del publicado.
 
 Validación final con la proyección del comparativo: 802/802 pruebas del API aprobadas.
+
+La comprobación del comparativo publicado identificó otra lectura global: se materializaban casi 30.000 conversaciones para conservar el selector de países. Se separó ese selector mediante `DISTINCT` sobre documentos vigentes `LISTO` y la lectura de fuentes quedó limitada a los identificadores necesarios para las ejecuciones elegidas. Las pruebas verifican que un país sin casos dentro del período sigue apareciendo y que todas las métricas permanecen iguales.

@@ -159,7 +159,11 @@ test('dashboard scoping uses job dates and retains identical metrics, global cou
     },
   };
   const reader = { timezone: 'America/Tegucigalpa',
-    readOverview: async () => ({ conversations: state.conversations.map(c => ({ ...c, messages: [] })), countries: [], loadedAt: 'now' }),
+    readOverviewCountries: async () => ['HN', 'PA'],
+    readOverview: async (query, options) => {
+      assert.ok(options.conversationIds.every(id => id === 'current'));
+      return { conversations: state.conversations.filter(c => options.conversationIds.includes(c.id)).map(c => ({ ...c, messages: [] })), countries: [], loadedAt: 'now' };
+    },
     hydrateOverview: async (rows, ids) => rows.map(c => ids.has(c.id) ? structuredClone(state.conversations.find(row => row.id === c.id)) : c),
   };
   const query = { from: '2026-12-02', to: '2026-12-02' };
@@ -171,5 +175,7 @@ test('dashboard scoping uses job dates and retains identical metrics, global cou
   assert.equal(expected.cohort.conversations, 1);
   assert.equal(actual.metrics[0].detected, 1);
   assert.equal(scoped.evaluations[0].promptSnapshot, undefined);
+  assert.equal(scoped.conversations.length, 1);
+  assert.deepEqual(actual.countries, ['HN', 'PA']);
   assert.deepEqual(actual, expected);
 });

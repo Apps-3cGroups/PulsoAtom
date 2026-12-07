@@ -81,7 +81,7 @@ export function modelDashboard(state, registry, filters = {}, timezone = 'Americ
   for (const v of state.verdicts || []) verdicts.set(JSON.stringify([v.conversationId, v.sourceHash, v.variableId, v.catalogVersion]), v);
   const eligibleJobs = jobs.filter(j => selected.length === 2 && selected.every(p => j.modelProfiles?.some(s => profileKey(s) === p.id)));
   if (filters.jobId && !eligibleJobs.some(j => j.id === filters.jobId)) throw new AppError(422, 'La ejecución no corresponde a los modelos seleccionados.', 'INVALID_JOB');
-  const countries = [...new Set([...conversations.values()].map(c => c.country).filter(Boolean))].sort();
+  const countries = [...new Set(state.dashboardCountries ?? [...conversations.values()].map(c => c.country).filter(Boolean))].sort();
   const cohort = new Map(), candidates = new Set();
   let invalidContexts = 0, missingCatalog = 0;
   for (const job of jobs) {
