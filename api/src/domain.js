@@ -10,6 +10,8 @@ import { operationalConsensus, hasCompleteLocalModelPair, hasVerifiedHistoricalM
 import { navigationSummaryCache } from './navigation-cache.js';
 import { supportsFapIndicator } from './fap-indicators.js';
 import { fapChecklistResult } from './fap-checklist.js';
+import { supportsPriceIndicator } from './price-policy.js';
+import { priceChecklistResult } from './price-review.js';
 import { normalizeSearchText } from './search-text.js';
 
 export const catalogFields = z.object({
@@ -61,7 +63,7 @@ export function evaluationCompletion(evaluation, variables, profileView = false)
   if (reviews.some(r => ['pending', 'running'].includes(r.status))) return 'review_pending';
   if (technicalError || reviews.some(r => ['partial', 'failed'].includes(r.status)) || (!reviews.length && evaluation.partial)) return 'partial';
   const requiresTwoModels = !profileView && variables.some(v => v.enabledInEvaluation && v.classification
-    && v.result.integration !== 'fap' && ['IA', 'IA + código'].includes(v.method));
+    && !['fap', 'onelake-price'].includes(v.result.integration) && ['IA', 'IA + código'].includes(v.method));
   if (requiresTwoModels && !evaluation.dual) return 'review_pending';
   return 'evaluated';
 }
@@ -80,8 +82,11 @@ export function conversationView(state, conversation, context = viewContext(stat
   const variables = (!evaluation && !detail ? [] : scope).map(ref => {
     const definition = context.versions.get(`${ref.id}:${ref.version}`);
     if (!definition) throw new AppError(500, 'Falta una versión del checklist referenciada por la evaluación.', 'MISSING_CATALOG_VERSION');
-    const external = !context.profileId && ref.active && supportsFapIndicator(definition);
-    const result = external ? fapChecklistResult({ variable: definition, conversation, evaluation,
+    const price = !context.profileId && ref.active && supportsPriceIndicator(definition);
+    const fap = !context.profileId && ref.active && supportsFapIndicator(definition);
+    const external = price || fap;
+    const result = price ? priceChecklistResult({ variable: definition, conversation, evaluation, reviews: state.priceReviews })
+      : fap ? fapChecklistResult({ variable: definition, conversation, evaluation,
       checks: state.fapShortageReviews, mappings: state.advisorMappings })
       : resultMap.get(ref.id) || { variableId: ref.id, status: 'no_evaluado', value: null, evidence: [] };
     const classification = classificationOf(definition);

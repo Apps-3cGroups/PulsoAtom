@@ -7,6 +7,8 @@ import { startDailyScheduler } from './src/daily-scheduler.js';
 import { Somos3cIdentity, Somos3cPersonIdentity } from './src/identity.js';
 import { migrateCatalogV5 } from './src/catalog-v5.js';
 import { startFapAutomaticWorker } from './src/fap-automatic-review.js';
+import { startPriceWorker } from './src/price-review.js';
+import { migratePriceCatalog } from './src/price-catalog-migration.js';
 
 // CAMBIAR AQUÍ LA RUTA BASE DEL PORTAL: BASE_PATH en api/.env.
 const options = databaseConfig();
@@ -15,8 +17,9 @@ const identityOptions = config.demo ? null : identityDatabaseConfig();
 const store = config.demo ? await new DemoStore(config.demoFile).init() : options ? atomOptions ? new AtomHistoryStore(new MysqlStore(options), new AtomReader(atomOptions, config.timezone)) : new MysqlStore(options) : new UnconfiguredStore();
 // Apply the data revision before starting any scheduler or accepting evaluations.
 // An unconfigured instance must retain its existing configuration-required health response.
-if (!config.demo && options) await store.catalogTransaction(state => migrateCatalogV5(state));
+if (!config.demo && options) await store.catalogTransaction(state => { migrateCatalogV5(state); migratePriceCatalog(state); });
 if (store.supportsAutomaticFap) store.automaticFapWorker = startFapAutomaticWorker(store);
+if (store.supportsAutomaticPrices) store.automaticPriceWorker = startPriceWorker(store);
 const evaluator = registryFromEnv({ demo: config.demo });
 const identity = identityOptions ? identityOptions.mode === 'person-email' ? new Somos3cPersonIdentity(identityOptions) : new Somos3cIdentity(identityOptions) : null;
 const app = createApp(store, config, evaluator, identity);

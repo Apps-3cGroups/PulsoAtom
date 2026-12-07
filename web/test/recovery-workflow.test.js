@@ -13,8 +13,13 @@ test('the workflow exposes deployment only, without recovery or model operations
   assert.ok(jobs, 'Missing workflow jobs');
   assert.deepEqual([...jobs.matchAll(/^ {2}([\w-]+):\s*$/gm)].map(match => match[1]), ['deploy']);
   assert.match(workflow, /push:\n\s+branches:\n\s+- main\n/);
-  assert.match(workflow, /^ {2}workflow_dispatch:\s*\n\npermissions:/m);
-  assert.doesNotMatch(workflow, /inputs\.|GEMMA_OPERATION|gemma-check|daily-activity-monitor|web-static-install/);
+  const dispatch = workflow.split('  workflow_dispatch:\n')[1]?.split('\npermissions:')[0];
+  assert.ok(dispatch);
+  assert.deepEqual([...dispatch.matchAll(/^ {6}([\w_]+):\s*$/gm)].map(match => match[1]),
+    ['automation_start', 'automation_cancel_before', 'automation_expected_version']);
+  assert.deepEqual([...new Set([...workflow.matchAll(/inputs\.([\w_]+)/g)].map(match => match[1]))],
+    ['automation_start', 'automation_cancel_before', 'automation_expected_version']);
+  assert.doesNotMatch(workflow, /GEMMA_OPERATION|gemma-check|daily-activity-monitor|web-static-install/);
   assert.doesNotMatch(workflow, /scripts\/(?:complete-tuesday-wednesday|prepare-thursday-handoff|recover-tuesday-evaluations|start-next-local-batch|start-gemma-renewal|extend-gemma-renewal)\.(?:js|mjs)/);
 });
 

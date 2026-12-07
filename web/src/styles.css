@@ -946,3 +946,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .reset-figures { display: block; margin: 0 auto 24px; }
 .active-card-country { font-size: calc(11px * var(--font-scale, 1)); color: var(--muted); margin-top: 4px; }
 .active-run-status { margin-bottom: 12px; }
+.price-verification-case { margin-top: 16px; padding: 16px; border: 1px solid var(--border, #e5e7eb); border-radius: 12px; overflow-wrap: anywhere; }
+.price-verification-case .evidence-quote { margin: 12px 0 0; white-space: pre-wrap; }
+.price-verification-case details { margin-top: 8px; color: var(--text-secondary, #667085); }
