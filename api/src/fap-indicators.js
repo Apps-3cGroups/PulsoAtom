@@ -7,11 +7,10 @@ export const fapIndicators = Object.freeze({
 export const isFapIndicator = id => Object.hasOwn(fapIndicators, id);
 export const supportsFapIndicator = variable => isFapIndicator(variable.id)
   && variable.phase === 2 && variable.method === 'IA + código' && variable.type === 'Flag';
-export const fapAvailabilityReason = 'Verificación en FA Procesos para Honduras. Requiere un asesor vinculado y un producto identificado. Una omisión exige 48 horas cumplidas y cobertura de BI confirmada; sin esos datos queda pendiente.';
+export const fapAvailabilityReason = 'Verificación automática en FA Procesos al terminar la evaluación, sin espera de 48 horas. Requiere un asesor vinculado, un producto identificado y el alcance del país configurado. El resultado corresponde a los datos disponibles al consultar.';
 export function pendingFapResult(variable, country, reason) {
   return { variableId: variable.id, method: variable.method, status: 'no_evaluado', value: null,
     evidence: [], integration: 'fap', codeRule: `pulso-fap-v1:${variable.id}`,
-    reason: reason || (country === 'HN' ? 'Pendiente de verificar el registro en FA Procesos.'
-      : 'La verificación en FA Procesos está disponible por ahora para Honduras.'),
+    reason: reason || 'Pendiente de verificar el registro en FA Procesos con el usuario vinculado del país.',
     comparison: { codeOnly: true, label: 'Verificación en FA Procesos · sin votos de IA', cells: [] } };
 }

@@ -49,6 +49,39 @@ export class FapShortagePilotStore {
       VALUES ${data.map(() => '(?, ?, UTC_TIMESTAMP(3))').join(', ')}`, data.flat());
   }
 
+  async recoverPendingAutomatic(since) {
+    // Revisit unresolved work after a policy, country configuration or mapping
+    // change. Preserve completed decisions and leave in-flight leases alone.
+    const [result] = await this.pool.execute(`UPDATE fap_automatic_checks c
+      SET c.completed_at = NULL, c.lease_token = NULL, c.attempts = 0, c.available_at = UTC_TIMESTAMP(3)
+      WHERE c.completed_at IS NOT NULL AND c.lease_token IS NULL
+        AND JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.reportedAt')) >= ?
+        AND EXISTS (SELECT 1 FROM fap_shortage_reviews r WHERE r.conversation_id = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.conversationId'))
+          AND r.source_hash = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.sourceHash'))
+          AND JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.candidateId')) = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.candidateId'))
+          AND JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.status')) = 'pendiente')
+        AND NOT EXISTS (SELECT 1 FROM fap_shortage_reviews r WHERE r.conversation_id = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.conversationId'))
+          AND r.source_hash = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.sourceHash'))
+          AND JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.candidateId')) = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.candidateId'))
+          AND JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.status')) <> 'pendiente')`, [since]);
+    return result.affectedRows;
+  }
+
+  async readRecoveryConversationIds(since, after = '') {
+    const [rows] = await this.pool.execute(`SELECT DISTINCT e.conversation_key AS id FROM evaluations e
+      JOIN JSON_TABLE(e.payload, '$.catalogVersions[*]' COLUMNS(
+        variable_id VARCHAR(200) PATH '$.id', active BOOLEAN PATH '$.active')) refs
+      WHERE e.conversation_key > ? AND JSON_UNQUOTE(JSON_EXTRACT(e.payload, '$.createdAt')) >= ?
+        AND JSON_UNQUOTE(JSON_EXTRACT(e.payload, '$.purpose')) = 'operational'
+        AND refs.active = TRUE AND refs.variable_id IN ('asistente_no_registro_faltante_agotado', 'asistente_no_registro_faltante_no_manejado')
+      ORDER BY e.conversation_key LIMIT 100`, [after, since]);
+    return rows.map(row => String(row.id));
+  }
+
+  async queueAutomatic(checks) {
+    if (checks.length) await this.enqueueAutomatic(this.pool, checks);
+  }
+
   async claimAutomatic() {
     const connection = await this.pool.getConnection();
     try {

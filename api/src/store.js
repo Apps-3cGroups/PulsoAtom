@@ -403,8 +403,13 @@ export class AtomHistoryStore {
   get fapShortagePilot() { return this.base.fapShortagePilot; }
   get supportsAutomaticFap() { return !!this.fapShortagePilot; }
   wakeAutomaticFap() { this.automaticFapWorker?.wake(); }
+  async readFapRecoveryContext(conversationIds) {
+    const [state, source] = await Promise.all([this.base.readNavigation(conversationIds),
+      this.reader.read({ fresh: true, conversationIds })]);
+    return this.attach(state, source);
+  }
   async readFapConversationCandidates(conversationId, now) {
-    const mappings = (await this.advisorMappings.list()).filter(row => row.active && row.country === 'HN' && row.atomAdvisorId);
+    const mappings = (await this.advisorMappings.list()).filter(row => row.active && row.atomAdvisorId);
     const candidates = await discoverFapPilot({ mappings, reader: this.reader, repository: this.fapShortagePilot, now, conversationId });
     return { candidates: candidates.filter(candidate => candidate.evaluationIds.length > 0), mappings };
   }
@@ -470,9 +475,7 @@ export class AtomHistoryStore {
     const source = await this.reader.readOverview(query, { activeOnly, settings: scheduling?.settings, now });
     const state = await this.base.readNavigation(source.conversations.map(c => c.id), { summaryOnly: summaryOnly && !query.modelProfileId });
     const evaluatedIds = new Set(state.evaluations.map(e => e.conversationId));
-    const hondurasIds = new Set(source.conversations.filter(c => c.country === 'HN').map(c => c.id));
-    const fapIds = new Set(state.evaluations.filter(e => hondurasIds.has(e.conversationId)
-      && e.catalogVersions?.some(ref => ref.active && isFapIndicator(ref.id))).map(e => e.conversationId));
+    const fapIds = new Set(state.evaluations.filter(e => e.catalogVersions?.some(ref => ref.active && isFapIndicator(ref.id))).map(e => e.conversationId));
     source.conversations = await this.reader.hydrateOverview(source.conversations, evaluatedIds, fapIds);
     if (activeOnly) state.jobs = [...new Map([...state.jobs, ...scheduling.jobs].map(j => [j.id, j])).values()];
     const attached = await this.attachFapVerification(this.attach(state, source));
@@ -486,7 +489,7 @@ export class AtomHistoryStore {
     return this.attachFapVerification(this.attach(state, source));
   }
   async attachFapVerification(state) {
-    const ids = state.conversations.filter(c => c.country === 'HN').map(c => c.id);
+    const ids = state.conversations.map(c => c.id);
     if (!ids.length || !this.fapShortagePilot?.readForConversations) return state;
     const [checks, mappings] = await Promise.all([
       this.fapShortagePilot.readForConversations(ids), this.advisorMappings.list(),

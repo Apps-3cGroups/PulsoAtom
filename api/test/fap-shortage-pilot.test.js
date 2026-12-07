@@ -119,12 +119,13 @@ test('desde la conversación solo un administrador puede consultar y guardar el 
       if (req.get('x-test-admin') !== 'admin') return res.sendStatus(403);
       req.user = { id: 'admin-test' }; next();
     },
-    async verify({ mapping: resolved, input, pilot }) {
+    async lookup({ mapping: resolved, input }) {
       consulted++;
       assert.equal(resolved.faUsername, mapping.faUsername);
-      assert.equal(pilot, true);
-      assert.deepEqual(input, { reportedAt: start, unit: 'FA', branch: undefined, regionalProductCode: '004' });
-      return { status: 'pendiente', reason: 'cobertura_de_bi_sin_confirmar', matches: [], requestId: 'req-fap' };
+      assert.equal(input.reportedAt, start);
+      assert.equal(input.regionalProductCode, '004');
+      assert.ok(Date.parse(input.checkedAt) > Date.parse(start));
+      return { complete: true, from: input.reportedAt, through: input.checkedAt, truncated: false, matches: [], requestId: 'req-fap' };
     },
   });
   app.use((error, _req, res, _next) => res.status(error.status || 422).json({ error: error.code }));
@@ -134,12 +135,12 @@ test('desde la conversación solo un administrador puede consultar y guardar el 
   await request(app).get(route).expect(403);
   await request(app).post(route).send(input).expect(403);
   const result = await authorized(request(app).get(route)).expect('Cache-Control', 'no-store').expect(200);
-  assert.deepEqual(result.body.items, [{ id: current.id, type: 'agotado', messageId: '321', reportedAt: start, faUsername: mapping.faUsername }]);
+  assert.deepEqual(result.body.items, [{ id: current.id, type: 'agotado', messageId: '321', reportedAt: start, faUsername: mapping.faUsername, country: 'HN', unit: 'FA' }]);
   await authorized(request(app).post(route)).send({ ...input, reportedAt: end }).expect(422);
   await authorized(request(app).post(route)).send({ ...input, candidateId: '2'.repeat(64) }).expect(409);
   assert.equal(consulted, 0);
   await authorized(request(app).post(route)).send(input).expect(204);
-  assert.equal(writes[0].status, 'pendiente');
+  assert.equal(writes[0].status, 'omision_confirmada');
   assert.equal(writes[0].requestId, 'req-fap');
   await authorized(request(app).post(route)).send({ ...input, coverage: { from: start, through: end, reference: 'BI-123-CERTIFICADO' } }).expect(204);
   assert.equal(writes[1].flagId, pilotFlags.agotado);
@@ -182,7 +183,7 @@ test('busca descripciones por similitud en las 48 horas del usuario, incluyendo 
   assert.equal(fapProductNameScore('Tirzepatida 5 mg', 'Semaglutida 5mg'), 0);
 });
 
-test('la ruta de nombre exige seleccionar y volver a comprobar el registro y guarda los vacíos como pendientes', async () => {
+test('la ruta inmediata exige seleccionar y volver a comprobar el registro y guarda la ausencia verificada', async () => {
   const app = express();
   app.use(express.json());
   const current = { ...candidate, reportedAt: new Date(Date.now() - 72 * 3600000).toISOString() };
@@ -195,12 +196,12 @@ test('la ruta de nombre exige seleccionar y volver a comprobar el registro y gua
     store: { async readFapConversationCandidates() { return { candidates: [current], mappings: [mapping] }; },
       fapShortagePilot: { async save(result) { writes.push(...result); } } },
     requireAdmin(req, res, next) { req.user = { id: 'admin-test' }; next(); },
-    async findByName({ mapping: resolved, input }) {
+    async lookup({ mapping: resolved, input }) {
       calls++;
       assert.equal(resolved.faUsername, mapping.faUsername);
       assert.equal(input.reportedAt, current.reportedAt);
       assert.equal(input.productName, 'Tirzepatida');
-      return { matches: rows, truncated: false, requestId: 'req-name' };
+      return { matches: rows, complete: true, from: input.reportedAt, through: input.checkedAt, truncated: false, requestId: 'req-name' };
     },
   });
   app.use((error, _req, res, _next) => res.status(error.status || 422).json({ error: error.code }));
@@ -217,17 +218,16 @@ test('la ruta de nombre exige seleccionar y volver a comprobar el registro y gua
   await request(app).post(path).send({ ...input, matchId }).expect(204);
   assert.equal(writes[0].status, 'registrado');
   assert.equal(writes[0].recordId, '009');
-  assert.equal(writes[0].scope.regionalProductCode, null);
+  assert.equal(writes[0].scope.regionalProductCode, undefined);
   rows = [];
   await request(app).post(path).send(input).expect(204);
-  assert.equal(writes[1].status, 'pendiente');
-  assert.equal(writes[1].reason, 'nombre_sin_coincidencia');
-  assert.equal(writes[1].flagId, undefined);
+  assert.equal(writes[1].status, 'omision_confirmada');
+  assert.equal(writes[1].flagId, pilotFlags.agotado);
   assert.equal(writes[1].id, writes[0].id);
   rows = [{ ...matches[0], regionalProductCode: '004' }];
   await request(app).post(path).send({ ...input, matchId }).expect(204);
-  assert.equal(writes[2].id, (await run()).cases[0].id);
-  assert.equal(presentFapPilot(writes.slice(1), []).cases.length, 1);
+  assert.equal(writes[2].id, writes[0].id);
+  assert.equal(presentFapPilot([writes[2]], []).cases.length, 1);
   assert.equal(calls, 6);
 });
 
