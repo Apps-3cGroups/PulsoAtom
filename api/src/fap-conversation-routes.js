@@ -1,9 +1,11 @@
 import { AppError } from './errors.js';
-import { conversationFapInput, conversationFapNameInput, fapConversationId, fapPilotWindow, runFapPilot } from './fap-shortage-pilot.js';
-import { fapReportTime, findAdvisorFapByName, verifyAdvisorFapWindow } from './services/advisor-fap-shortages.js';
+import { conversationFapInput, conversationFapNameInput, fapConversationId, fapPilotWindow } from './fap-shortage-pilot.js';
+import { fapReportTime, findAdvisorFapImmediate } from './services/advisor-fap-shortages.js';
+import { fapCountryUnits } from './fap-policy.js';
+import { verifyImmediateFap } from './fap-immediate-review.js';
 
 export function mountFapConversationRoutes(app, prefix, { store, requireAdmin, config,
-  verify = verifyAdvisorFapWindow, findByName = findAdvisorFapByName }) {
+  lookup = findAdvisorFapImmediate, units = fapCountryUnits() }) {
   const path = `${prefix}/conversations/:id/fap-shortages`;
   const readContext = (id, now) => {
     if (config.demo || !store.fapShortagePilot || !store.readFapConversationCandidates) {
@@ -11,68 +13,51 @@ export function mountFapConversationRoutes(app, prefix, { store, requireAdmin, c
     }
     return store.readFapConversationCandidates(fapConversationId.parse(id), now);
   };
-  const selectedCase = async (id, candidateId, now) => {
+  const selectedCase = async (id, input, now) => {
     const { candidates, mappings } = await readContext(id, now);
-    const candidate = candidates.find(item => item.id === candidateId && item.conversationId === id);
-    if (!candidate) {
-      throw new AppError(409, 'El caso ya no está disponible en la versión actual de la conversación. Abre otra vez la verificación.', 'FAP_PILOT_SOURCE_CHANGED');
+    const candidate = candidates.find(item => item.id === input.candidateId && item.conversationId === id);
+    if (!candidate) throw new AppError(409, 'El caso cambió. Abre otra vez la verificación.', 'FAP_PILOT_SOURCE_CHANGED');
+    const mapping = mappings.find(row => row.id === candidate.mappingId);
+    const country = candidate.country || mapping?.country;
+    if (!mapping?.active || mapping.country !== country || mapping.version !== candidate.mappingVersion) {
+      throw new AppError(409, 'El vínculo de FA cambió. Abre otra vez la verificación.', 'FAP_PILOT_MAPPING_CHANGED');
     }
-    return { candidate, mappings };
-  };
-  const nameMatches = (input, { candidate, mappings }, now) => {
-    if (Date.parse(candidate.reportedAt) < fapPilotWindow(now).from.getTime()) {
-      return { matches: [], truncated: false, requestId: null, reason: 'fuera_de_retencion' };
+    if (!units[country] || input.unit.toUpperCase() !== units[country]) {
+      throw new AppError(409, 'La unidad no corresponde al alcance configurado de FA para este país.', 'FAP_COUNTRY_SCOPE_REQUIRED');
     }
-    const { unit, branch, productName } = input;
-    const mapping = mappings.find(item => item.id === candidate.mappingId);
-    return findByName({ mapping, input: { reportedAt: candidate.reportedAt, unit, branch, productName } });
+    return { candidate, mapping, country };
   };
   app.get(path, requireAdmin, async (req, res) => {
-    const { candidates } = await readContext(req.params.id, new Date());
-    const items = candidates.filter(item => item.conversationId === req.params.id)
-      .map(({ id, type, messageId, reportedAt, faUsername }) => ({ id, type, messageId, reportedAt, faUsername }));
+    const { candidates, mappings } = await readContext(req.params.id, new Date());
+    const items = candidates.filter(item => item.conversationId === req.params.id).map(item => {
+      const country = item.country || mappings.find(row => row.id === item.mappingId)?.country;
+      return { id: item.id, type: item.type, messageId: item.messageId, reportedAt: item.reportedAt,
+        faUsername: item.faUsername, country, unit: units[country] || null };
+    });
     res.set('Cache-Control', 'no-store').json({ items });
   });
   app.get(`${path}/matches`, requireAdmin, async (req, res) => {
-    const input = conversationFapNameInput.parse(req.query);
-    const now = new Date();
-    const result = await nameMatches(input, await selectedCase(req.params.id, input.candidateId, now), now);
-    const items = result.matches.map(row => ({ id: row.id, product: row.product, regionalProductCode: row.regionalProductCode,
-      branch: row.branch, recordId: row.recordId, enteredAt: new Date(fapReportTime(row.enteredAt)).toISOString() }));
-    res.set('Cache-Control', 'no-store').json({ items, truncated: result.truncated, reason: result.reason || null });
+    const input = conversationFapNameInput.parse(req.query), now = new Date();
+    const { candidate, mapping } = await selectedCase(req.params.id, input, now);
+    if (Date.parse(candidate.reportedAt) < fapPilotWindow(now).from.getTime()) {
+      return res.set('Cache-Control', 'no-store').json({ items: [], truncated: false, reason: 'fuera_de_retencion' });
+    }
+    const { unit, branch, productName } = input;
+    const result = await lookup({ mapping, input: { unit, branch, productName,
+      reportedAt: candidate.reportedAt, checkedAt: now.toISOString() } });
+    const items = result.matches.map(row => ({ id: row.id, product: row.product,
+      regionalProductCode: row.regionalProductCode, branch: row.branch, recordId: row.recordId,
+      enteredAt: new Date(fapReportTime(row.enteredAt)).toISOString() }));
+    res.set('Cache-Control', 'no-store').json({ items, truncated: result.truncated,
+      reason: result.complete ? null : 'datos_de_consulta_incompletos' });
   });
   app.post(path, requireAdmin, async (req, res) => {
-    const input = conversationFapInput.parse(req.body);
-    const { candidateId, unit, branch, coverage } = input;
-    const now = new Date();
-    const context = await selectedCase(req.params.id, candidateId, now);
-    const { candidate, mappings } = context;
-    const scope = { unit, branch, regionalProductCode: input.regionalProductCode, mappingVersion: candidate.mappingVersion,
-      reference: 'Validación desde el detalle de conversación' };
-    let verifyCase = verify;
-    if (input.productName) {
-      const lookup = await nameMatches(input, context, now);
-      const match = lookup.matches.find(row => row.id === input.matchId);
-      if ((input.matchId && !match) || (!input.matchId && lookup.matches.length && !lookup.truncated)) {
-        throw new AppError(409, 'Actualiza la búsqueda y selecciona el registro que corresponde al producto.', 'FAP_MATCH_REVIEW_REQUIRED');
-      }
-      scope.productLookup = input.productName;
-      scope.productName = match?.product;
-      scope.regionalProductCode = match?.regionalProductCode;
-      verifyCase = async () => ({
-        status: match && !lookup.truncated ? 'registrado' : 'pendiente',
-        reason: lookup.reason || (lookup.truncated ? 'consulta_truncada' : 'nombre_sin_coincidencia'),
-        requestId: lookup.requestId,
-        matches: match ? [match] : [],
-      });
-    }
-    await runFapPilot({
-      manifest: {
-        cases: [{ candidateId, scopes: [scope] }],
-        coverage: coverage ? [{ ...coverage, unit, branch, type: candidate.type }] : [],
-      },
-      candidates: [candidate], mappings, repository: store.fapShortagePilot, adminId: req.user.id, now, verify: verifyCase,
-    });
+    const input = conversationFapInput.parse(req.body), now = new Date();
+    const { candidate, mapping, country } = await selectedCase(req.params.id, input, now);
+    await verifyImmediateFap({ check: { ...candidate, productName: input.productName }, mapping,
+      country, unit: input.unit, branch: input.branch, regionalProductCode: input.regionalProductCode,
+      selectedMatchId: input.matchId, origin: 'manual', adminId: req.user.id,
+      repository: store.fapShortagePilot, now, lookup });
     res.status(204).end();
   });
 }

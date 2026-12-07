@@ -176,7 +176,7 @@ test('un administrador verifica el faltante y lee el resultado desde el mismo de
   let saved;
   fapRequest = ({ method, body }) => {
     if (method === 'GET') return Response.json({ items: [{ id: 'candidate', type: 'agotado', messageId: 'two',
-      reportedAt: value.messages[1].timestamp, faUsername: 'TEST.USER' }] });
+      reportedAt: value.messages[1].timestamp, faUsername: 'TEST.USER', unit: 'FA' }] });
     assert.equal(method, 'POST');
     saved = JSON.parse(body);
     value.fapShortagePilot.cases.push({ id: 'saved', type: 'agotado', status: 'pendiente', messageId: 'two',
@@ -221,7 +221,7 @@ test('el administrador busca por nombre y elige la presentación sin introducir 
       ] });
     }
     if (method === 'GET') return Response.json({ items: [{ id: 'candidate', type: 'agotado', messageId: 'two',
-      reportedAt: value.messages[1].timestamp, faUsername: 'TEST.USER' }] });
+      reportedAt: value.messages[1].timestamp, faUsername: 'TEST.USER', unit: 'FA' }] });
     saved = JSON.parse(body);
     value.fapShortagePilot.cases.push({ id: 'saved', type: 'agotado', status: 'registrado', messageId: 'two',
       deadline: '2026-11-20T15:00:00Z', productName: 'Tirzepatida 5 mg', recordId: '009', enteredAt: '2026-11-19T16:00:00Z' });

@@ -98,12 +98,12 @@ export async function discoverFapPilot({ manifest, mappings, reader, repository,
     const byId = new Map(conversations.map(conversation => [conversation.id, conversation]));
     for (const { hits: matches, ...item } of batch) {
       const conversation = byId.get(item.conversationId);
-      if (!conversation || conversation.country !== 'HN' || conversation.sourceDocumentId !== item.documentId
+      if (!conversation || conversation.country !== mappingByAuthor.get(item.atomAdvisorId)?.country || conversation.sourceDocumentId !== item.documentId
         || !conversation.messages.some(message => message.id === item.messageId && message.actor === 'humano' && message.timestamp === item.reportedAt)) continue;
       const sourceHash = sourceFingerprint(conversation);
       const confirmedHits = matches.filter(hit => hit.sourceHash === sourceHash);
       const { id: mappingId, version: mappingVersion, faUsername } = mappingByAuthor.get(item.atomAdvisorId);
-      candidates.push({ ...item, id: digest([caseKey(item), sourceHash]), sourceHash, mappingId, mappingVersion,
+      candidates.push({ ...item, country: conversation.country, id: digest([caseKey(item), sourceHash]), sourceHash, mappingId, mappingVersion,
         faUsername, evaluationIds: [...new Set(confirmedHits.map(hit => hit.evaluationId))].sort() });
     }
   }
@@ -191,6 +191,8 @@ export async function runFapPilot({ manifest, candidates, mappings, repository, 
 }
 
 export function visibleFapChecks(rows) {
+  const immediate = new Set(rows.filter(row => row.policyVersion === 2).map(row => row.candidateId));
+  rows = rows.filter(row => row.policyVersion === 2 || !immediate.has(row.candidateId));
   const resolved = new Set(rows.filter(row => row.scope).map(row => row.candidateId));
   const manualDecisions = new Set(rows.filter(row => row.origin !== 'automatic' && row.status !== 'pendiente')
     .map(row => row.candidateId));
@@ -204,6 +206,7 @@ export function visibleFapChecks(rows) {
 export function presentFapPilot(rows, catalog) {
   const cases = visibleFapChecks(rows).map(row => ({
     id: row.id, type: row.type, flagId: row.flagId || null, status: row.status, reason: row.reason || null,
+    policyVersion: row.policyVersion || 1,
     messageId: row.messageId, reportedAt: row.reportedAt, deadline: row.deadline, checkedAt: row.checkedAt,
     productCode: row.scope?.regionalProductCode || null,
     productName: row.scope?.productName || row.scope?.productLookup || null,

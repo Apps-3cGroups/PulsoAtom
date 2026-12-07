@@ -40,6 +40,12 @@ export const fapPilotShortageWindow = fapShortageWindow.partial({ branch: true }
 export const fapNameWindow = fapPilotShortageWindow.omit({ regionalProductCode: true }).extend({
   productName: z.string().trim().min(3).max(160).refine(value => normalizeFapProductName(value).length >= 3),
 });
+export const fapImmediateInput = fapPilotShortageWindow.extend({
+  checkedAt: z.string().datetime({ offset: true }),
+  regionalProductCode: fapPilotShortageWindow.shape.regionalProductCode.optional(),
+  productName: fapNameWindow.shape.productName.optional(),
+}).refine(input => input.productName || input.regionalProductCode, 'Identifica el producto.')
+  .refine(input => Date.parse(input.checkedAt) >= Date.parse(input.reportedAt), 'La consulta debe ser posterior al mensaje.');
 
 async function queryShortages({ mapping, filters, matchesScope, operation, env, fetchImpl, byAlias = false }) {
   const byKey = !byAlias && !!mapping.faUserKey;
@@ -88,6 +94,35 @@ async function queryShortages({ mapping, filters, matchesScope, operation, env, 
 }
 
 const unitFilter = unit => `UPPER(TRIM(CAST(codigo_unidad_negocio AS VARCHAR))) = ${sqlLiteral(unit)}`;
+
+export async function findAdvisorFapImmediate({ mapping, input, env = process.env, fetchImpl = fetch }) {
+  const { reportedAt, checkedAt, unit, branch, productName, regionalProductCode } = fapImmediateInput.parse(input);
+  const start = Date.parse(reportedAt), end = Date.parse(checkedAt);
+  const timestamp = value => `TIMESTAMPTZ ${sqlLiteral(new Date(value).toISOString())}`;
+  const filters = [unitFilter(unit),
+    `(TRY_CAST(fecha_ingreso AS TIMESTAMPTZ) BETWEEN ${timestamp(start)} AND ${timestamp(end)} OR TRY_CAST(fecha_ingreso AS TIMESTAMPTZ) IS NULL)`];
+  if (branch) filters.push(`UPPER(TRIM(CAST(codigo_sucursal AS VARCHAR))) = ${sqlLiteral(branch)}`);
+  if (regionalProductCode) filters.push(`TRIM(CAST(codigo_producto_regional AS VARCHAR)) = ${sqlLiteral(regionalProductCode)}`);
+  const result = await queryShortages({ mapping, filters, env, fetchImpl, byAlias: true,
+    operation: 'verificar-faltante-inmediato',
+    matchesScope: item => item.unit?.toUpperCase() === unit && (!branch || item.branch?.toUpperCase() === branch)
+      && (!regionalProductCode || item.regionalProductCode === regionalProductCode),
+  });
+  const complete = !!result.requestId && !result.truncated && result.items.every(item => {
+    const entered = fapReportTime(item.enteredAt);
+    return item.recordId && item.product && item.branch && Number.isFinite(entered) && entered >= start && entered <= end;
+  });
+  const matches = result.items.flatMap(item => {
+    const enteredAt = fapReportTime(item.enteredAt);
+    if (!item.recordId || !item.branch || !Number.isFinite(enteredAt) || enteredAt < start || enteredAt > end) return [];
+    const score = regionalProductCode ? 100 : fapProductNameScore(productName, item.product);
+    if (!score) return [];
+    return [{ ...item, score, id: createHash('sha256').update(JSON.stringify([item.unit, item.branch,
+      item.recordId, item.enteredAt, item.regionalProductCode, item.product])).digest('hex') }];
+  }).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  return { requestId: result.requestId, truncated: result.truncated, complete, matches,
+    from: new Date(start).toISOString(), through: new Date(end).toISOString() };
+}
 
 export async function readAdvisorFapShortages({ mapping, date, unit, env = process.env, fetchImpl = fetch }) {
   const input = fapShortagesQuery.parse({ date, unit });

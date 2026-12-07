@@ -23,6 +23,9 @@ const reasons = {
   ventana_abierta: 'El plazo de 48 horas sigue abierto.',
   cobertura_de_bi_sin_confirmar: 'Falta confirmar que BI cubrió toda la ventana.',
   registro_coincide_con_varios_casos: 'El mismo registro coincide con varios casos.',
+  unidad_del_pais_sin_configurar: 'Falta configurar el alcance de FA Procesos para este país.',
+  datos_de_consulta_incompletos: 'La consulta tiene datos incompletos; requiere volver a verificar.',
+  deteccion_sin_consenso: 'Los modelos no coinciden en el faltante; requiere revisión.',
 };
 
 export default function FapShortagePilotResults({ pilot, clock, onShowMessage, onValidate }) {
@@ -32,7 +35,7 @@ export default function FapShortagePilotResults({ pilot, clock, onShowMessage, o
     {pilot.flags.map(flag => <Tag color="error" key={flag.id}>{flag.name}</Tag>)}
     {pilot.cases.length > 0 && <ul>
       {pilot.cases.map(row => <li key={row.id}>
-        <strong>{shortageLabels[row.type]} · {statuses[row.status]}</strong>
+        <strong>{shortageLabels[row.type]} · {row.policyVersion === 2 && row.status === 'omision_confirmada' ? 'Sin registro al consultar' : statuses[row.status]}</strong>
         {row.productName && <span> · {row.productName}</span>}
         {row.productCode && <span> · Código {row.productCode}</span>}
         {row.branch && <span> · Sucursal {row.branch}</span>}
@@ -44,7 +47,8 @@ export default function FapShortagePilotResults({ pilot, clock, onShowMessage, o
             {match.product} · Sucursal {match.branch} · Registro {match.recordId} · {clock.dateTime(match.enteredAt)}
           </li>)}
         </ul>}
-        <div className="muted small">Plazo · {clock.dateTime(row.deadline)}{row.requestId && <> · Consulta {row.requestId}</>}</div>
+        <div className="muted small">{row.policyVersion === 2 ? <>Verificación inmediata · {clock.dateTime(row.checkedAt)}</>
+          : <>Plazo histórico · {clock.dateTime(row.deadline)}</>}{row.requestId && <> · Consulta {row.requestId}</>}</div>
         <Button type="link" size="small" onClick={() => onShowMessage(row.messageId)}>Ver mensaje de Atom</Button>
       </li>)}
     </ul>}

@@ -30,16 +30,16 @@ function fixture() {
       return [{ conversationId: '123', documentId: '7', messageId: '321', atomAdvisorId: '7', reportedAt }];
     },
   };
-  const execute = (overrides = {}) => runAutomaticFapCheck({ check, reader, unit: 'FA', now: new Date('2026-12-01T19:00:00Z'),
+  const execute = (overrides = {}) => runAutomaticFapCheck({ check, reader, units: { HN: 'FA' }, now: new Date('2026-12-01T19:00:00Z'),
     advisorMappings: { async list() { return [mapping]; } }, repository: { async save(rows) { writes.push(...rows); } },
-    async findByName(input) { calls.push(input); return { requestId: 'onelake-1', truncated: false, matches: [report] }; }, ...overrides });
+    async lookup(input) { calls.push(input); return { requestId: 'onelake-1', truncated: false, complete: true, from: reportedAt, through: input.input.checkedAt, matches: [report] }; }, ...overrides });
   return { execute, writes, calls };
 }
 
 test('la consulta inmediata usa quien escribió el mensaje y guarda el registro exacto y la referencia', async () => {
   const f = fixture();
   assert.equal(await f.execute(), false);
-  assert.deepEqual(f.calls, [{ mapping, input: { productName: check.productName, unit: 'FA', reportedAt } }]);
+  assert.deepEqual(f.calls, [{ mapping, input: { productName: check.productName, unit: 'FA', reportedAt, checkedAt: '2026-12-01T19:00:00.000Z' } }]);
   const [row] = f.writes;
   assert.equal(row.status, 'registrado');
   assert.equal(row.enteredAt, '2026-12-01T15:00:00.000Z');
@@ -51,21 +51,20 @@ test('la consulta inmediata usa quien escribió el mensaje y guarda el registro 
   assert.equal(f.writes[1].id, row.id);
 });
 
-test('conserva coincidencias aproximadas o discrepantes y deja pendientes tanto ventana abierta como ausencia', async () => {
+test('consulta sin esperar 48 horas; las discrepancias y coincidencias aproximadas quedan pendientes', async () => {
   const f = fixture();
-  const query = matches => async () => ({ requestId: 'onelake-2', truncated: false, matches });
+  const query = matches => async ({ input }) => ({ requestId: 'onelake-2', truncated: false, complete: true,
+    from: reportedAt, through: input.checkedAt, matches });
   await f.execute({ check: { ...check, agreed: false } });
-  await f.execute({ findByName: query([{ ...report, product: 'Tirzepatida 5 mg inyectable' }]) });
-  await f.execute({ findByName: query([]) });
-  await f.execute({ findByName: query([]), now: new Date('2026-12-04T19:00:00Z') });
-  assert.deepEqual(f.writes.map(row => row.reason), [
-    'coincidencia_automatica_por_revisar', 'coincidencia_automatica_por_revisar', 'ventana_abierta', 'nombre_sin_coincidencia',
-  ]);
-  assert.ok(f.writes.every(row => row.status === 'pendiente' && !row.flagId));
-  const { flags, cases } = presentFapPilot([f.writes[1]], []);
-  assert.deepEqual(flags, []);
-  assert.equal(cases[0].matches[0].recordId, '9');
-  assert.equal(cases[0].origin, 'automatic');
+  await f.execute({ lookup: query([{ ...report, product: 'Tirzepatida 5 mg inyectable' }]) });
+  await f.execute({ lookup: query([]) });
+  assert.deepEqual(f.writes.map(row => row.status), ['pendiente', 'pendiente', 'omision_confirmada']);
+  assert.equal(f.writes[0].reason, 'deteccion_sin_consenso');
+  assert.equal(f.writes[1].reason, 'coincidencia_automatica_por_revisar');
+  assert.equal(f.writes[2].flagId, 'asistente_no_registro_faltante_agotado');
+  assert.equal(f.writes[2].deadline, null);
+  assert.equal(f.writes[2].policyVersion, 2);
+  assert.equal(presentFapPilot([f.writes[2]], []).flags.length, 1);
 });
 
 test('un nombre sin confirmar queda pendiente, una versión anterior deja de aplicar y un error técnico permite reintento', async () => {
@@ -75,7 +74,7 @@ test('un nombre sin confirmar queda pendiente, una versión anterior deja de apl
   assert.equal(f.calls.length, 0);
   assert.equal(f.writes.length, 1);
   assert.equal(f.writes[0].reason, 'nombre_del_faltante_sin_identificar');
-  const retry = await f.execute({ async findByName() { throw Object.assign(new Error('no responde'), { code: 'ONELAKE_UNAVAILABLE' }); } });
+  const retry = await f.execute({ async lookup() { throw Object.assign(new Error('no responde'), { code: 'ONELAKE_UNAVAILABLE' }); } });
   assert.equal(retry, true);
   assert.equal(f.writes[1].reason, 'error_de_consulta');
 });
@@ -113,15 +112,16 @@ test('un trabajador retoma automáticamente las consultas que estaban guardadas 
   let complete;
   const finished = new Promise(resolve => { complete = resolve; });
   const worker = startFapAutomaticWorker({
-    reader: { async read() { return { conversations: [source] }; } },
+    reader: { async read() { return { conversations: [source] }; }, async readFapPilotEvents() { return []; } },
     fapShortagePilot: {
       async claimAutomatic() { const next = queued; queued = null; return next; },
       async save(rows) { writes.push(...rows); },
       async finishAutomatic(entry, retryAt) { complete({ entry, retryAt }); },
     },
-  }, 'FA');
+    advisorMappings: { async list() { return []; } },
+  }, { HN: 'FA' });
   try {
     assert.deepEqual(await finished, { entry: pending, retryAt: null });
-    assert.equal(writes[0].reason, 'nombre_del_faltante_sin_identificar');
+    assert.equal(writes[0].reason, 'vinculo_de_fa_sin_verificar');
   } finally { await worker.stop(); }
 });

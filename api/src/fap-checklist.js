@@ -1,6 +1,7 @@
 import { sourceFingerprint } from './evaluation-context.js';
 import { fapIndicators, pendingFapResult } from './fap-indicators.js';
 import { visibleFapChecks } from './fap-shortage-pilot.js';
+import { immediateFapReason } from './fap-policy.js';
 
 const hour = 3600000;
 const reasons = {
@@ -12,16 +13,35 @@ const reasons = {
   error_de_consulta: 'La consulta a FA Procesos falló; el indicador sigue pendiente.',
   consulta_truncada: 'La consulta a FA Procesos está incompleta; el indicador sigue pendiente.',
   coincidencia_automatica_por_revisar: 'Hay coincidencias posibles; confirma el producto y el registro en la verificación de FA Procesos.',
+  unidad_del_pais_sin_configurar: 'Falta configurar el alcance de FA Procesos para este país.',
+  datos_de_consulta_incompletos: 'La respuesta de FA Procesos tiene datos incompletos; vuelve a verificar el caso.',
+  deteccion_sin_consenso: 'Los modelos no coinciden en este faltante; requiere revisión antes de verificar el registro.',
 };
 const text = value => typeof value === 'string' && !!value.trim();
 
 // A persisted decision must still refer to this source, author mapping, model
 // evidence and product scope. Do not turn missing or stale records into zeros.
-function proven(row, type, mappings) {
+function proven(row, type, mappings, country) {
   const mapping = mappings.find(m => m.id === row.mappingId);
-  if (!mapping?.active || mapping.country !== 'HN' || mapping.version !== row.mappingVersion
+  if (!mapping?.active || mapping.country !== country || mapping.version !== row.mappingVersion
     || mapping.faUsername !== row.faUsername || String(mapping.atomAdvisorId) !== String(row.atomAdvisorId)) return false;
-  const start = Date.parse(row.reportedAt), end = start + 48 * hour, checked = Date.parse(row.checkedAt);
+  const start = Date.parse(row.reportedAt), checked = Date.parse(row.checkedAt);
+  if (row.policyVersion === 2) {
+    if (row.country !== country || !Number.isFinite(start) || !Number.isFinite(checked) || checked < start
+      || !text(row.requestId) || !text(row.scope?.unit) || (!text(row.scope.regionalProductCode) && !text(row.scope.productLookup))
+      || row.query?.complete !== true || Date.parse(row.query.from) !== start || Date.parse(row.query.through) !== checked
+      || !Number.isInteger(row.query.matchCount) || (row.origin === 'automatic' && !row.agreed)) return false;
+    if (row.status === 'registrado') {
+      const entered = Date.parse(row.enteredAt);
+      return row.query.matchCount > 0 && text(row.recordId) && text(row.report?.branch)
+        && Number.isFinite(entered) && entered >= start && entered <= checked;
+    }
+    return row.status === 'omision_confirmada' && row.query.matchCount === 0
+      && row.flagId === Object.keys(fapIndicators).find(id => fapIndicators[id].type === type);
+  }
+  // Historical decisions retain their original 48-hour policy and HN scope.
+  if (country !== 'HN') return false;
+  const end = start + 48 * hour;
   if (!Number.isFinite(start) || !Number.isFinite(checked) || Date.parse(row.deadline) !== end
     || checked < start || !text(row.requestId) || !text(row.scope?.unit)
     || (!text(row.scope.regionalProductCode) && !text(row.scope.productLookup))) return false;
@@ -45,7 +65,6 @@ function proven(row, type, mappings) {
 
 export function fapChecklistResult({ variable, conversation, evaluation, checks = [], mappings = [] }) {
   const pending = reason => pendingFapResult(variable, conversation.country, reason);
-  if (conversation.country !== 'HN') return pending();
   if (!evaluation || evaluation.sourceHash !== sourceFingerprint(conversation)) {
     return pending('Hace falta una evaluación de la versión actual de la conversación antes de verificar FAP.');
   }
@@ -75,12 +94,14 @@ export function fapChecklistResult({ variable, conversation, evaluation, checks 
     && row.documentId === conversation.sourceDocumentId && row.sourceHash === evaluation.sourceHash
     && messages.some(m => m.id === row.messageId && m.timestamp === row.reportedAt)
     && row.evaluationIds?.some(id => evaluationIds.has(id))));
-  const confirmed = rows.filter(row => proven(row, type, mappings));
+  const confirmed = rows.filter(row => proven(row, type, mappings, conversation.country));
   const omissions = confirmed.filter(row => row.status === 'omision_confirmada');
-  if (omissions.length) return finish(1, 'FA Procesos no tiene el registro del faltante dentro de las 48 horas. La consulta y la cobertura completa de BI están confirmadas.', omissions);
+  if (omissions.length) return finish(1, omissions.some(row => row.policyVersion === 2) ? immediateFapReason('omision_confirmada')
+    : 'FA Procesos no tiene el registro del faltante dentro de las 48 horas. La consulta y la cobertura completa de BI están confirmadas.', omissions);
   if (rows.length && confirmed.length === rows.length && rows.every(row => row.status === 'registrado')
     && messageIds.every(id => rows.some(row => row.messageId === id))) {
-    return finish(0, 'Los faltantes detectados tienen registros verificados en FA Procesos dentro de las 48 horas.', confirmed);
+    return finish(0, confirmed.some(row => row.policyVersion === 2) ? immediateFapReason('registrado')
+      : 'Los faltantes detectados tienen registros verificados en FA Procesos dentro de las 48 horas.', confirmed);
   }
   const unresolved = rows.find(row => !confirmed.includes(row));
   return pending(reasons[unresolved?.reason] || (unresolved && unresolved.status !== 'pendiente'

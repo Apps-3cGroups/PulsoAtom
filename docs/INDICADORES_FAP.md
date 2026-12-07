@@ -1,48 +1,34 @@
-# Indicadores de registro de faltantes en FAP
+# Verificación inmediata de faltantes en FA Procesos
 
-Implementación del 3 de diciembre de 2026. Alcance inicial: Honduras.
+Cambio del 7 de diciembre de 2026: después de completar la evaluación operativa con Clef y Gemma, la conversación entra en la cola durable de FA. No se espera un plazo de 48 horas. La búsqueda abarca desde el mensaje del asesor hasta el instante de consulta.
 
-El catálogo permite activar `asistente_no_registro_faltante_agotado` y `asistente_no_registro_faltante_no_manejado` conservando fase 2, tipo Flag y método IA + código. Las demás integraciones pendientes siguen bloqueadas. La IA detecta el faltante; la verificación de FA Procesos determina si existe registro.
+## Decisiones
 
-## Resultados
+- **Registrado / 0**: coincidencia única y exacta, dentro del período consultado. Todos los mensajes detectados deben estar resueltos para descartar la omisión.
+- **Sin registro al consultar / 1**: ambos modelos coinciden en el faltante y mensaje, existe producto identificado y vínculo activo del autor, y la consulta trazable, completa y sin truncamiento no devuelve coincidencias. Es un resultado al corte de consulta sobre los datos disponibles en FA, no una certificación de cobertura de BI.
+- **Pendiente / null**: falta identidad, producto, configuración regional o consenso; existe una coincidencia aproximada o ambigua; o falla la consulta o sus datos son incompletos.
+- **Sin faltante / 0**: ambos modelos descartaron ese tipo de faltante.
 
-| Estado | Valor | Condición |
-|---|---:|---|
-| Omisión confirmada en FAP | 1 | Código regional exacto, consulta trazable, 48 horas cumplidas y cobertura completa de BI certificada para el tipo, unidad y sucursal consultados. |
-| Registro verificado en FAP | 0 | Todos los casos conocidos y mensajes detectados tienen registros verificados dentro de las 48 horas. |
-| Sin faltante que verificar | 0 | Dos modelos de identidad verificada descartaron el tipo de faltante. |
-| Pendiente de verificación en FAP | null | Falta producto, vínculo, evidencia, cobertura, plazo cumplido o una consulta válida; también fuera de Honduras. |
+Se conservan los dos indicadores del catálogo: `asistente_no_registro_faltante_agotado` y `asistente_no_registro_faltante_no_manejado`. El dato externo no se envía a los modelos para que adivinen el registro y no altera sus métricas de acuerdo.
 
-Una búsqueda por nombre sin coincidencias **no** confirma una omisión. La consulta automática solo confirma registro si ambos modelos coinciden y existe una coincidencia única y exacta; las omisiones requieren la validación manual existente. Las ventanas usan el mensaje que informa el faltante y las fechas originales de FAP, no la fecha de carga.
+## Países e identidad
 
-El resultado comprueba documento y huella de origen, mensaje humano y fecha, evaluaciones relacionadas, identidad y versión vigente del vínculo del autor. Cambiar o inactivar el vínculo invalida la evidencia previa hasta volver a verificar. Un registro de otra versión de la conversación no produce una marca actual.
+La cola, el lector de eventos, el checklist y Resumen admiten cualquier país ISO con vínculos activos. Se utiliza el autor del mensaje, no el responsable actual de la conversación.
 
-## Comportamiento del portal
+`FAP_COUNTRY_UNITS` es un objeto JSON con asociaciones **confirmadas** de país a unidad de OneLake. Honduras conserva por compatibilidad `FAP_AUTOMATIC_HN_UNIT`, con valor `FA` por defecto. Un país sin alcance confirmado queda pendiente y nunca hereda la unidad de Honduras. Un alias compartido por dos países en la misma unidad tampoco produce una decisión automática.
 
-- Resumen, filtros y detalle usan la misma verificación guardada; las omisiones confirmadas cuentan como flags del catálogo.
-- El origen se muestra como «Verificado en FA Procesos». No cuenta como coincidencia de ambos modelos ni altera las métricas de cobertura, acuerdo o abstención de IA.
-- Los pendientes permanecen visibles en el checklist. El detalle informa la consulta y remite a «Validar faltante»; no ofrece la refutación de IA para estos indicadores.
-- Resumen conserva únicamente la evidencia de los dos tipos de faltante y los mensajes humanos necesarios en conversaciones de Honduras con FAP habilitado. Las lecturas de verificaciones se agrupan en lotes de hasta 300 conversaciones. La caché se invalida al cambiar verificaciones o vínculos.
-- El evaluador guarda un resultado pendiente sin pedir al modelo que adivine registros externos. Los originales, snapshots y auditoría se conservan; el estado externo se calcula al leer.
-- Los lotes nuevos fijan `fapChecklistVersion: 1` y respetan los indicadores activos de su propio catálogo. Los lotes anteriores conservan la consulta del piloto. No se reevalúa el histórico automáticamente.
+Los códigos de unidad no se deducen del país ni del nombre comercial. La correspondencia debe verificarse contra la fuente. El posible código `FV` de El Salvador sigue pendiente de prueba en OneLake; no se incluye como configuración confirmada.
 
-## Publicación y activación
+## Persistencia y recuperación
 
-Primero publicar la API y la web de esta versión por el flujo habitual de despliegue. **No activar los registros directamente en la base mientras siga instalada la API anterior:** esa versión rechaza los indicadores de fase 2. El despliegue reinicia servicios; coordinarlo con el estado de los lotes existentes.
+El resultado de evaluación y la nueva tarea FA se guardan en la misma transacción. La clave de la tarea incluye el caso, las dos evaluaciones y la versión 2 de esta política. Reintentos o recuperaciones no duplican una tarea equivalente.
 
-Después, un administrador puede activar ambas filas desde Catálogo. Confirmar que `faltante_agotado`, `faltante_no_manejado` y `productos_solicitados` estén activos para obtener detección y producto. Alternativamente, desde `api/`, con su configuración habitual:
+Al iniciar el trabajador se reabren comprobaciones pendientes dentro de la retención y se recuperan, en páginas de 100 conversaciones, evaluaciones operativas recientes que tenían los indicadores activos. No se vuelve a solicitar inferencia a los modelos. Se comprueban de nuevo la versión del documento y la huella del contenido antes de consultar FA. Una modificación del vínculo invalida la decisión hasta su nueva verificación.
 
-```sh
-node scripts/activate-fap-indicators.js --actor-id ID_ADMINISTRADOR
-node scripts/activate-fap-indicators.js --actor-id ID_ADMINISTRADOR --apply
-```
+Se conserva el límite de retención de siete días del conector. Un caso fuera de ese alcance no se convierte en omisión. La recuperación no cambia catálogos congelados ni activa indicadores en evaluaciones históricas que los tenían deshabilitados.
 
-El primer comando solo calcula el cambio. El segundo valida administrador y dependencias, modifica únicamente las dos filas inactivas bajo el bloqueo del catálogo y registra versiones y auditoría. Repetirlo no genera versiones adicionales si ya están activas. No imprime credenciales.
+## Pantalla
 
-Comprobar tras publicar: catálogo activo, un nuevo lote con ambos indicadores y sus dependencias, verificación de una conversación de Honduras, coherencia entre Resumen y detalle, y actualización tras guardar una verificación. El resto de países debe continuar pendiente. Inactivar desde Catálogo detiene su inclusión en lotes futuros y conserva los resultados históricos.
+Resumen, filtros y checklist consumen la misma decisión externa. Las verificaciones nuevas muestran «Verificación inmediata» y la hora de consulta; una ausencia aparece como «Sin registro al consultar». Desde «Validar faltante» se puede repetir la consulta por nombre o código, sin adjuntar cobertura de BI ni esperar 48 horas. La unidad se obtiene de la configuración del país.
 
-## Límites y validación
-
-No se importan usuarios ni se crean vínculos sin el listado FAP y la identificación correspondiente en Atom. No se presupone cobertura completa de BI a partir del último registro observado. La ausencia de estos datos deja el caso pendiente.
-
-Las comprobaciones locales usan datos sintéticos y proveedores simulados. El catálogo se probó contra una API demo real; la visualización del detalle usa una respuesta sintética generada por el dominio. La proyección SQL se validó con un SELECT sintético en MySQL, sin lecturas ni escrituras de tablas. Esta entrega no activa el catálogo ni despliega servicios en producción. Véase [QA de la integración](QA_INDICADORES_FAP.md).
+Las decisiones históricas de la política 1 conservan su evidencia y sus reglas originales de 48 horas. La consulta histórica independiente del catálogo de asesores y el script de piloto conservan compatibilidad. Una verificación nueva del mismo caso sustituye su presentación histórica, sin borrar el registro de auditoría.

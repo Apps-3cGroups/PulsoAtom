@@ -206,7 +206,7 @@ export async function startEvaluationBatch(store, evaluator, options = {}) {
   const catalog = state.catalog.filter(v => !v.retired);
   const catalogVersions = catalogReferences(catalog);
   const job = { id: randomUUID(), purpose, status: options.automation ? 'queued' : 'running',
-    fapChecklistVersion: 1,
+    fapChecklistVersion: 2,
     ...(options.automation ? { automation: structuredClone(options.automation), dailyActivity: { date: options.automation.activityDate, timezone: options.automation.configuration.timezone }, conversationCountries: Object.fromEntries(candidates.map(c => [c.id, c.country])) } : {}),
     runtimeConfiguration: runtime, promptSnapshot: freezePrompts(registry, [...profiles, fallback].filter(Boolean), runtime, options.automation?.configurationVersion || state.settings.version),
     modelConcurrency: state.settings.automation?.concurrency || null, scope: options.automation || options.scheduleDate ? 'daily' : options.conversationIds ? 'recheck' : pendingOnly ? 'pending' : 'period',

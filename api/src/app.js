@@ -345,7 +345,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     if (!conversation) throw new AppError(404, 'No se encontró esta conversación.', 'NOT_FOUND');
     await expose(state, req.user.id, [conversation], query.modelProfileId);
     const detail = conversationView(state, conversation, viewContext(state, query.modelProfileId), true);
-    if (!config.demo && !query.modelProfileId && conversation.country === 'HN' && store.fapShortagePilot) {
+    if (!config.demo && !query.modelProfileId && store.fapShortagePilot) {
       const checks = await store.fapShortagePilot.readForConversation(conversation.id, sourceFingerprint(conversation));
       detail.fapShortagePilot = presentFapPilot(checks.filter(row => row.documentId === conversation.sourceDocumentId), state.catalog);
     }

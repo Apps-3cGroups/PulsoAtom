@@ -1,3 +1,5 @@
+> Documento histórico de la política 1. El flujo vigente de evaluación y la validación del detalle usan la [política inmediata](INDICADORES_FAP.md). Las reglas de 48 horas de este documento se conservan para el script histórico del piloto.
+
 # Piloto manual de faltantes en Honduras
 
 ## Consulta al terminar Clef y Gemma

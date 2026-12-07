@@ -154,11 +154,11 @@ export class AtomReader {
       : 'e.FechaHoraUtc >= ? AND e.FechaHoraUtc <= ?';
     const [rows] = await this.pool.execute(`SELECT CAST(c.IdConversacion AS CHAR) AS conversationId,
       CAST(c.IdDocumentoVigente AS CHAR) AS documentId, CAST(e.IdEvento AS CHAR) AS messageId,
-      CAST(e.IdAsesor AS CHAR) AS atomAdvisorId, e.FechaHoraUtc AS reportedAt
+      CAST(e.IdAsesor AS CHAR) AS atomAdvisorId, p.ISO_Code2 AS country, e.FechaHoraUtc AS reportedAt
       FROM ${e} e JOIN ${c} c ON c.IdDocumentoVigente = e.IdDocumento
       JOIN ${d} d ON d.IdDocumento = c.IdDocumentoVigente AND d.Estado = 'LISTO'
       JOIN ${p} p ON p.CodigoPais = c.CodigoPais
-      WHERE p.ISO_Code2 = 'HN' AND e.IdAsesor IN (${advisorIds.map(() => '?').join(',')}) AND ${scope}
+      WHERE e.IdAsesor IN (${advisorIds.map(() => '?').join(',')}) AND ${scope}
       ORDER BY e.FechaHoraUtc DESC, e.IdEvento DESC`, [...advisorIds, ...(ids || [from, through])]);
     return rows.map(row => ({ ...row, reportedAt: optionalIso(row.reportedAt) }));
   }

@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { findAdvisorFapImmediate } from '../src/services/advisor-fap-shortages.js';
+import { enqueueFapAfterEvaluation, runAutomaticFapCheck, recoverAutomaticFap } from '../src/fap-automatic-review.js';
+import { fapCountryUnits } from '../src/fap-policy.js';
+import { verifyImmediateFap } from '../src/fap-immediate-review.js';
+import { fixture } from './fixtures/fap-state.js';
+import { sourceFingerprint } from '../src/evaluation-context.js';
+import { FapShortagePilotStore } from '../src/fap-shortage-pilot-store.js';
+
+const ID = 'asistente_no_registro_faltante_agotado';
+const env = { GATEWAY_BASE_URL: 'https://gateway.example.invalid', GATEWAY_PORTAL_KEY: 'portal-pulso', AGENT_SHARED_TOKEN: 'test-only-synthetic-token' };
+const reportedAt = '2026-12-05T12:00:00.000Z', checkedAt = '2026-12-07T16:00:00.000Z';
+const sample = { recordId: '001', enteredAt: '2026-12-07T15:00:00Z', unit: 'TESTPA', branch: '003',
+  regionalProductCode: '004', product: 'Producto 5mg', reason: null, action: null, username: 'TEST.USER', userKey: '001' };
+function connector(rows = [], truncated = false) {
+  const calls = [];
+  return { calls, fetchImpl: async (url, options) => {
+    if (url.endsWith('/v1/tools')) return Response.json({ tools: [{ key: 'onelake', status: 'active' }] });
+    calls.push(JSON.parse(options.body).body.query);
+    return Response.json({ ok: true, tool_key: 'onelake', method: 'POST', path: '/query', request_uuid: 'test-immediate',
+      upstream_status_code: 200, response: { columns: Object.keys(sample), rows, row_count: rows.length, truncated } });
+  } };
+}
+test('la consulta regional llega al instante actual, incluyendo registros posteriores a 48 horas', async () => {
+  const remote = connector([sample]);
+  const result = await findAdvisorFapImmediate({ mapping: { faUsername: 'TEST.USER' },
+    input: { reportedAt, checkedAt, unit: 'TESTPA', productName: 'Producto 5 mg' }, env, fetchImpl: remote.fetchImpl });
+  assert.equal(result.complete, true); assert.equal(result.matches.length, 1);
+  assert.equal(result.through, checkedAt);
+  assert.match(remote.calls[0], /'TESTPA'/);
+  assert.match(remote.calls[0], /2026-12-07T16:00:00.000Z/);
+  assert.doesNotMatch(remote.calls[0], /INTERVAL|2026-12-07T12:00:00/);
+});
+test('sin resultados es una consulta completa; truncamiento y fechas sin zona no lo son', async () => {
+  for (const [rows, truncated, complete] of [[[], false, true], [[sample], true, false], [[{ ...sample, enteredAt: '2026-12-07 15:00:00' }], false, false]]) {
+    const remote = connector(rows, truncated);
+    const r = await findAdvisorFapImmediate({ mapping: { faUsername: 'TEST.USER' },
+      input: { reportedAt, checkedAt, unit: 'TESTPA', productName: 'Producto 5mg' }, env, fetchImpl: remote.fetchImpl });
+    assert.equal(r.complete, complete);
+  }
+});
+test('configurar países es explícito y un país desconocido nunca hereda la unidad de Honduras', () => {
+  assert.deepEqual(fapCountryUnits({}), { HN: 'FA' });
+  assert.equal(fapCountryUnits({ FAP_COUNTRY_UNITS: '{"PA":"TESTPA"}' }).PA, 'TESTPA');
+  assert.throws(() => fapCountryUnits({ FAP_COUNTRY_UNITS: '{"PA":"FA\u0027 OR 1=1"}' }));
+});
+for (const country of ['HN', 'PA', 'GT', 'SV', 'NI']) {
+  test(`${country}: el fin de la evaluación encola una sola comprobación estable y el resultado aparece en el checklist`, async () => {
+    const f = fixture(ID, country);
+    for (const e of [f.pair.first, f.pair.second]) e.results.push({ variableId: 'productos_solicitados', status: 'evaluado', value: ['producto de prueba'] });
+    const job = f.state.jobs.find(j => j.id === f.pair.jobId);
+    f.pair.profiles.forEach((profile, i) => {
+      Object.assign(profile, { id: i ? 'gemma-local' : 'clef-local', provider: 'gateway', model: `local-${i}` });
+      Object.assign(i ? f.pair.second : f.pair.first, { profileId: profile.id, requestedProfileId: profile.id,
+        provider: profile.provider, model: profile.model });
+    });
+    job.catalogVersions = structuredClone(f.pair.first.catalogVersions);
+    job.fapChecklistVersion = 2;
+    assert.equal(enqueueFapAfterEvaluation(f.state, job, f.c), true);
+    const check = f.state.fapAutomaticChecks[0];
+    assert.equal(check.country, country); assert.equal(check.productName, 'producto de prueba');
+    assert.equal(enqueueFapAfterEvaluation(f.state, job, f.c), true);
+    assert.equal(f.state.fapAutomaticChecks[0].id, check.id);
+    const now = new Date('2026-11-27T13:00:00.000Z');
+    await runAutomaticFapCheck({ check, units: { [country]: 'TESTUNIT' }, now,
+      reader: { async read() { return { conversations: [f.c] }; }, async readFapPilotEvents() {
+        return [{ country, documentId: f.c.sourceDocumentId, messageId: check.messageId, reportedAt: check.reportedAt, atomAdvisorId: '9' }];
+      } }, advisorMappings: { async list() { return f.state.advisorMappings; } },
+      repository: { async save(rows) { f.state.fapShortageReviews = rows; } },
+      lookup: async ({ input }) => ({ requestId: 'query-now', complete: true, truncated: false, matches: [], from: input.reportedAt, through: input.checkedAt }) });
+    assert.equal(f.result().result.value, 1);
+    assert.match(f.result().result.reason, /al consultar/);
+    assert.equal(f.result().effective, true);
+    f.state.advisorMappings[0].version++;
+    assert.equal(f.result().result.value, null);
+  });
+}
+test('sin vínculo activo, país configurado o consenso no se consulta ni se inventa un resultado', async () => {
+  const writes = [], f = fixture(ID, 'PA'), mapping = f.state.advisorMappings[0];
+  const check = { ...f.row, candidateId: f.row.candidateId, agreed: true, productName: 'Producto de prueba' };
+  let calls = 0;
+  const execute = overrides => verifyImmediateFap({ check, country: 'PA', mapping, unit: 'TESTPA', now: new Date(f.row.checkedAt),
+    repository: { async save(rows) { writes.push(...rows); } }, lookup: async () => { calls++; }, ...overrides });
+  await execute({ mapping: { ...mapping, country: 'HN' } });
+  await execute({ mapping: { ...mapping, active: false } });
+  await execute({ unit: undefined });
+  await execute({ check: { ...check, agreed: false } });
+  assert.equal(calls, 0);
+  assert.ok(writes.every(row => row.status === 'pendiente'));
+});
+test('el cambio de origen antes de procesar invalida la comprobación en cola', async () => {
+  const f = fixture(ID, 'SV'), check = { ...f.row, sourceHash: sourceFingerprint(f.c) };
+  f.c.messages[0].text += ' cambió';
+  let called = false;
+  assert.equal(await runAutomaticFapCheck({ check, reader: { async read() { return { conversations: [f.c] }; } },
+    advisorMappings: { async list() { called = true; return []; } } }), false);
+  assert.equal(called, false);
+});
+test('la recuperación reabre solo pendientes terminados y conserva decisiones y tareas en curso', async () => {
+  const statements = [];
+  const store = new FapShortagePilotStore({ async execute(sql, args) { statements.push({ sql, args }); return [{ affectedRows: 2 }]; } });
+  assert.equal(await store.recoverPendingAutomatic(reportedAt), 2);
+  assert.match(statements[0].sql, /completed_at IS NOT NULL AND c.lease_token IS NULL/);
+  assert.match(statements[0].sql, /NOT EXISTS/);
+  assert.deepEqual(statements[0].args, [reportedAt]);
+});
+test('la recuperación de una evaluación regional completa no vuelve a inferir ni duplica comprobaciones', async () => {
+  const f = fixture(ID, 'SV'), job = f.state.jobs.find(row => row.id === f.pair.jobId);
+  f.pair.profiles.forEach((profile, i) => {
+    Object.assign(profile, { id: i ? 'gemma-local' : 'clef-local', provider: 'gateway', model: `local-${i}` });
+    Object.assign(i ? f.pair.second : f.pair.first, { profileId: profile.id, requestedProfileId: profile.id,
+      provider: profile.provider, model: profile.model });
+  });
+  job.catalogVersions = structuredClone(f.pair.first.catalogVersions); job.fapChecklistVersion = 2;
+  const queued = new Map(), pages = [];
+  const store = { fapShortagePilot: {
+    async recoverPendingAutomatic() {},
+    async readRecoveryConversationIds(since, after) { pages.push(after); return after ? [] : [f.c.id]; },
+    async queueAutomatic(checks) { for (const check of checks) queued.set(check.id, check); },
+  }, async readFapRecoveryContext(ids) { assert.deepEqual(ids, ['123']); return f.state; } };
+  await recoverAutomaticFap(store, new Date('2026-12-01T12:00:00Z'));
+  await recoverAutomaticFap(store, new Date('2026-12-01T12:00:00Z'));
+  assert.equal(queued.size, 1);
+  assert.deepEqual(pages, ['', '123', '', '123']);
+  assert.equal(f.state.evaluations.length, 2);
+});
