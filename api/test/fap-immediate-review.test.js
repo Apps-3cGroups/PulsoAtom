@@ -41,11 +41,17 @@ test('sin resultados es una consulta completa; truncamiento y fechas sin zona no
   }
 });
 test('configurar países es explícito y un país desconocido nunca hereda la unidad de Honduras', () => {
-  assert.deepEqual(fapCountryUnits({}), { HN: 'FA' });
+  assert.deepEqual(fapCountryUnits({}), { HN: 'FA', SV: 'FE', CR: 'CR', GT: 'FG', PA: 'FP', NI: 'FV', MX: 'FM', DO: 'FD' });
+  assert.equal(fapCountryUnits({}).CO, undefined);
+  assert.equal(fapCountryUnits({}).AP, undefined);
+  assert.equal(fapCountryUnits({}).PN, undefined);
+  assert.equal(fapCountryUnits({}).RD, undefined);
+  assert.equal(fapCountryUnits({ FAP_AUTOMATIC_HN_UNIT: 'TESTHN' }).HN, 'TESTHN');
   assert.equal(fapCountryUnits({ FAP_COUNTRY_UNITS: '{"PA":"TESTPA"}' }).PA, 'TESTPA');
+  assert.equal(fapCountryUnits({ FAP_COUNTRY_UNITS: '{"HN":"FA"}' }).SV, 'FE');
   assert.throws(() => fapCountryUnits({ FAP_COUNTRY_UNITS: '{"PA":"FA\u0027 OR 1=1"}' }));
 });
-for (const country of ['HN', 'PA', 'GT', 'SV', 'NI']) {
+for (const [country, unit] of Object.entries({ HN: 'FA', PA: 'FP', GT: 'FG', SV: 'FE', NI: 'FV', CR: 'CR', MX: 'FM', DO: 'FD' })) {
   test(`${country}: el fin de la evaluación encola una sola comprobación estable y el resultado aparece en el checklist`, async () => {
     const f = fixture(ID, country);
     for (const e of [f.pair.first, f.pair.second]) e.results.push({ variableId: 'productos_solicitados', status: 'evaluado', value: ['producto de prueba'] });
@@ -63,12 +69,15 @@ for (const country of ['HN', 'PA', 'GT', 'SV', 'NI']) {
     assert.equal(enqueueFapAfterEvaluation(f.state, job, f.c), true);
     assert.equal(f.state.fapAutomaticChecks[0].id, check.id);
     const now = new Date('2026-11-27T13:00:00.000Z');
-    await runAutomaticFapCheck({ check, units: { [country]: 'TESTUNIT' }, now,
+    await runAutomaticFapCheck({ check, units: fapCountryUnits({}), now,
       reader: { async read() { return { conversations: [f.c] }; }, async readFapPilotEvents() {
         return [{ country, documentId: f.c.sourceDocumentId, messageId: check.messageId, reportedAt: check.reportedAt, atomAdvisorId: '9' }];
       } }, advisorMappings: { async list() { return f.state.advisorMappings; } },
       repository: { async save(rows) { f.state.fapShortageReviews = rows; } },
-      lookup: async ({ input }) => ({ requestId: 'query-now', complete: true, truncated: false, matches: [], from: input.reportedAt, through: input.checkedAt }) });
+      lookup: async ({ input }) => {
+        assert.equal(input.unit, unit);
+        return { requestId: 'query-now', complete: true, truncated: false, matches: [], from: input.reportedAt, through: input.checkedAt };
+      } });
     assert.equal(f.result().result.value, 1);
     assert.match(f.result().result.reason, /al consultar/);
     assert.equal(f.result().effective, true);

@@ -15,9 +15,22 @@ Se conservan los dos indicadores del catálogo: `asistente_no_registro_faltante_
 
 La cola, el lector de eventos, el checklist y Resumen admiten cualquier país ISO con vínculos activos. Se utiliza el autor del mensaje, no el responsable actual de la conversación.
 
-`FAP_COUNTRY_UNITS` es un objeto JSON con asociaciones **confirmadas** de país a unidad de OneLake. Honduras conserva por compatibilidad `FAP_AUTOMATIC_HN_UNIT`, con valor `FA` por defecto. Un país sin alcance confirmado queda pendiente y nunca hereda la unidad de Honduras. Un alias compartido por dos países en la misma unidad tampoco produce una decisión automática.
+El mapa predeterminado corresponde a la referencia de negocio compartida el 7 de diciembre de 2026. `FAP_COUNTRY_UNITS` permite sobrescribir asociaciones confirmadas; Honduras conserva por compatibilidad `FAP_AUTOMATIC_HN_UNIT`. Un país sin alcance confirmado queda pendiente y nunca hereda la unidad de Honduras. Un alias compartido por dos países en la misma unidad tampoco produce una decisión automática.
 
-Los códigos de unidad no se deducen del país ni del nombre comercial. La correspondencia debe verificarse contra la fuente. El posible código `FV` de El Salvador sigue pendiente de prueba en OneLake; no se incluye como configuración confirmada.
+| País en Atom | Unidad FA |
+|---|---|
+| Honduras (HN) | FA |
+| El Salvador (SV) | FE |
+| Costa Rica (CR) | CR |
+| Guatemala (GT) | FG |
+| Panamá (PA) | FP |
+| Nicaragua (NI) | FV |
+| México (MX) | FM |
+| República Dominicana (DO) | FD |
+
+La referencia usa PN para Panamá y RD para República Dominicana; se normalizan a PA/DO. AP/APO no se configura como país. FV corresponde a Nicaragua, no a El Salvador. La consulta real de una cuenta vinculada de Nicaragua devolvió siete registros en FV el 3 de diciembre; FE respondió correctamente sin registros para la cuenta y fechas probadas. La ausencia de datos de esa muestra no demuestra cobertura de BI.
+
+Al momento del cambio hay vínculos activos en HN, PA, GT, SV y NI. Configurar la unidad de CR, MX y DO no sustituye la validación del asesor: sus casos seguirán pendientes hasta tener vínculos activos.
 
 ## Persistencia y recuperación
 
