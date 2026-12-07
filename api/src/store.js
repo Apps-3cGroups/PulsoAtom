@@ -12,6 +12,7 @@ import { AdvisorMappingStore } from './advisor-mapping-store.js';
 import { FapShortagePilotStore } from './fap-shortage-pilot-store.js';
 import { discoverFapPilot } from './fap-shortage-pilot.js';
 import { isFapIndicator } from './fap-indicators.js';
+import { localMidnight, nextDate } from './overview-query.js';
 
 export class DemoStore {
   constructor(filename) { this.filename = filename; this.queue = Promise.resolve(); }
@@ -126,6 +127,81 @@ export class MysqlStore {
   // their tables. Fresh settings are merged inside the locked transaction.
   async settingsTransaction(fn) { return this.transaction(state => fn(state.settings ||= {}), []); }
   async catalogTransaction(fn) { return this.transaction(fn, ['catalog', 'catalogVersions', 'catalogAudit']); }
+  async readCatalog(itemId) {
+    return this.readSnapshot(async connection => {
+      const state = await this.load(connection, ['catalog']);
+      if (itemId !== undefined) {
+        const [rows] = await connection.execute(`SELECT payload FROM catalog_versions
+          WHERE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.itemId')) = ? ORDER BY sequence_id`, [itemId]);
+        state.catalogVersions = rows.map(row => decode(row.payload));
+      }
+      return state;
+    });
+  }
+  async hasReadIndex(table, name) {
+    this.readIndexes ||= new Map();
+    const cached = this.readIndexes.get(name);
+    if (cached && Date.now() - cached.at < (cached.present ? 60000 : 5000)) return cached.present;
+    const [rows] = await this.pool.execute(`SELECT 1 FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=? LIMIT 1`, [table, name]);
+    const present = rows.length > 0;
+    this.readIndexes.set(name, { present, at: Date.now() });
+    return present;
+  }
+  async readEvaluationMonitor() {
+    const indexed = await this.hasReadIndex('evaluation_tasks', 'ix_tasks_monitor');
+    return this.readSnapshot(async connection => {
+      const state = await this.load(connection, ['catalog', 'jobs', 'modelPolicies']);
+      if (indexed) {
+        const [rows] = await connection.query('SELECT job_key AS jobId, status_key AS status, profile_key AS profileId FROM evaluation_tasks');
+        state.tasks = rows.map(({ profileId, ...row }) => ({ ...row, profile: { id: profileId } }));
+        return state;
+      }
+      const [rows] = await connection.query(`SELECT JSON_OBJECT(
+        'jobId', JSON_EXTRACT(payload, '$.jobId'), 'status', JSON_EXTRACT(payload, '$.status'),
+        'profile', JSON_OBJECT('id', JSON_EXTRACT(payload, '$.profile.id'))) AS payload
+        FROM evaluation_tasks ORDER BY sequence_id`);
+      state.tasks = rows.map(row => decode(row.payload));
+      return state;
+    });
+  }
+  async readModelDirectory() {
+    const indexed = await this.hasReadIndex('evaluations', 'ix_evaluations_profile_directory');
+    return this.readSnapshot(async connection => {
+      const state = await this.load(connection, ['modelPolicies']);
+      const fields = ['profileId', 'profileLabel', 'model', 'provider', 'demo'];
+      const [rows] = await connection.query(`SELECT JSON_OBJECT(
+        ${fields.map(field => `'${field}', JSON_EXTRACT(payload, '$.${field}')`).join(', ')},
+        'modelConfiguration', JSON_OBJECT('configurationHash', JSON_EXTRACT(payload, '$.modelConfiguration.configurationHash')))
+        AS payload FROM evaluations ${indexed ? `WHERE sequence_id IN (
+          SELECT first_sequence FROM (SELECT MIN(sequence_id) AS first_sequence
+            FROM evaluations GROUP BY profile_directory_key) AS directory)` : ''} ORDER BY sequence_id`);
+      state.evaluations = rows.map(row => decode(row.payload));
+      return state;
+    });
+  }
+  async readEvaluationAttempts(jobId) {
+    return this.readSnapshot(async connection => {
+      const state = emptyState();
+      for (const key of ['tasks', 'attempts']) {
+        const projection = key === 'tasks' ? "JSON_REMOVE(payload, '$.codeResults', '$.profileStates')" : 'payload';
+        const [rows] = await connection.execute(`SELECT ${projection} AS payload FROM ${tables[key]}
+          WHERE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.jobId')) = ? ORDER BY sequence_id`, [jobId]);
+        state[key] = rows.map(row => decode(row.payload));
+      }
+      return state;
+    });
+  }
+  async readJobConversationIds(jobIds) {
+    const ids = new Set();
+    for (let offset = 0; offset < jobIds.length; offset += 300) {
+      const batch = jobIds.slice(offset, offset + 300);
+      const [rows] = await this.pool.execute(`SELECT DISTINCT conversation_key AS id FROM evaluation_tasks
+        WHERE job_key IN (${batch.map(() => '?').join(',')})`, batch);
+      for (const row of rows) if (row.id) ids.add(row.id);
+    }
+    return [...ids];
+  }
   async readEvaluationConfiguration() {
     return this.readSnapshot(connection => this.load(connection, ['catalog']));
   }
@@ -415,6 +491,10 @@ export class AtomHistoryStore {
   }
   async readAtomAdvisors(id) { return this.reader.readAdvisorDirectory(id); }
   async read() { return this.base.read(); }
+  async readCatalog(itemId) { return this.base.readCatalog ? this.base.readCatalog(itemId) : this.base.read(); }
+  async readEvaluationMonitor() { return this.base.readEvaluationMonitor ? this.base.readEvaluationMonitor() : this.base.read(); }
+  async readModelDirectory() { return this.base.readModelDirectory ? this.base.readModelDirectory() : this.base.read(); }
+  async readEvaluationAttempts(jobId) { return this.base.readEvaluationAttempts ? this.base.readEvaluationAttempts(jobId) : this.base.read(); }
   async readSettings() { return this.base.readSettings ? this.base.readSettings() : (await this.base.read()).settings || {}; }
   async settingsTransaction(fn) { return this.base.settingsTransaction ? this.base.settingsTransaction(fn) : this.base.transaction(state => fn(state.settings ||= {})); }
   async readAuthentication(id) { return this.base.readAuthentication ? this.base.readAuthentication(id) : this.base.read(); }
@@ -468,12 +548,16 @@ export class AtomHistoryStore {
     // Keep the selected metadata and its members from the same initial read.
     return this.attachFapVerification(applyReviewSelection(this.attach({ ...state, reviewSelection: selection }, source), id));
   }
-  async readForNavigation(query, { activeOnly = false, summaryOnly = false, now = new Date() } = {}) {
+  async readForNavigation(query, { activeOnly = false, summaryOnly = false, textSearch = false, now = new Date() } = {}) {
     if (query.reviewSelection) return this.readReviewSelection(query.reviewSelection);
     if (!this.base.readNavigation || !this.reader.readOverview) return this.readWithConversations();
     const scheduling = activeOnly ? await this.readSchedulerState() : null;
     const source = await this.reader.readOverview(query, { activeOnly, settings: scheduling?.settings, now });
-    const state = await this.base.readNavigation(source.conversations.map(c => c.id), { summaryOnly: summaryOnly && !query.modelProfileId });
+    const [state, searchMatches] = await Promise.all([
+      this.base.readNavigation(source.conversations.map(c => c.id), { summaryOnly: summaryOnly && !query.modelProfileId }),
+      textSearch && query.q ? this.reader.readSearchMatches(source.conversations, query.q) : null,
+    ]);
+    if (searchMatches) state.searchMatches = searchMatches;
     const evaluatedIds = new Set(state.evaluations.map(e => e.conversationId));
     const fapIds = new Set(state.evaluations.filter(e => e.catalogVersions?.some(ref => ref.active && isFapIndicator(ref.id))).map(e => e.conversationId));
     source.conversations = await this.reader.hydrateOverview(source.conversations, evaluatedIds, fapIds);
@@ -484,6 +568,40 @@ export class AtomHistoryStore {
     return attached;
   }
   async readIngestionSnapshot(run) { return this.reader.readIngestionSnapshot(run); }
+  async readModelDashboard(query = {}) {
+    if (!this.base.readJobConversationIds || !this.reader.readOverview) return this.readWithConversations();
+    const [scheduling, source] = await Promise.all([
+      this.readSchedulerState(), this.reader.readOverview({}, { metadataOnly: true }),
+    ]);
+    // The dashboard period is the job date, not conversation activity. Keep all
+    // job/profile choices while hydrating only cases in the requested period.
+    const from = query.from && localMidnight(query.from, this.reader.timezone).getTime();
+    const through = query.to && localMidnight(nextDate(query.to), this.reader.timezone).getTime();
+    const jobs = scheduling.jobs.filter(job => {
+      // Historical complements also determine global model choices, even
+      // outside the period. Preserve their full provenance validation.
+      if (job.cohortId?.startsWith('clef-complement-')) return true;
+      const time = Date.parse(job.createdAt);
+      return Number.isFinite(time) && (!from || time >= from) && (!through || time < through)
+        && (!query.jobId || job.id === query.jobId);
+    });
+    const ids = await this.base.readJobConversationIds(jobs.map(job => job.id));
+    const state = await this.base.readNavigation(ids);
+    source.conversations = await this.reader.hydrateOverview(source.conversations,
+      new Set(state.evaluations.map(e => e.conversationId)));
+    // Even jobs without a completed answer contribute model choices in this view.
+    state.jobs = scheduling.jobs;
+    return this.attach(state, source);
+  }
+  async readConversation(id) {
+    if (!this.base.readNavigation) return this.readWithConversations({ conversationIds: [id] });
+    // A detail view needs the complete evidence for this conversation, never
+    // the full portal history or an in-flight unscoped Atom read.
+    const [state, source] = await Promise.all([
+      this.base.readNavigation([id]), this.reader.read({ conversationIds: [id] }),
+    ]);
+    return this.attachFapVerification(this.attach(state, source));
+  }
   async readWithConversations({ fresh = false, conversationIds } = {}) {
     const [state, source] = await Promise.all([this.base.read(), this.reader.read({ fresh, ...(conversationIds !== undefined ? { conversationIds } : {}) })]);
     return this.attachFapVerification(this.attach(state, source));

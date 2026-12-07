@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AppError } from './errors.js';
-import { ensureEvaluationState, evaluationExposureId, exposeEvaluation, historicalProfileId } from './evaluation-context.js';
+import { ensureEvaluationState, evaluationExposureId, evaluationExposures, exposeEvaluation, historicalProfileId } from './evaluation-context.js';
 import { comparisonRows, findComparison, qualityMetrics, sampleSummary, saveValidation, validationView } from './comparisons.js';
 import { startEvaluationBatch, resumeEvaluationBatch, recoverEvaluationJobs } from './evaluation-service.js';
 import { mountLocalModelConfigurationRoutes } from './local-model-configuration.js';
@@ -21,11 +21,14 @@ export function mountModelRoutes(app, prefix, { store, registry, config, require
     const query = z.object({ from: date.optional(), to: date.optional(), country: z.string().max(10).optional(),
       jobId: z.string().max(200).optional(), left: z.string().max(200).optional(), right: z.string().max(200).optional() }).strict()
       .refine(v => !v.from || !v.to || v.from <= v.to, 'Período inválido').parse(req.query);
-    const state = await readHistory();
+    const state = store.readModelDashboard ? await store.readModelDashboard(query) : await readHistory();
     const { exposureContexts, ...dashboard } = modelDashboard(state, registry.forState(state), query, config.timezone);
     const existing = new Set((state.exposures || []).map(e => e.id));
     const exposures = exposureContexts.filter(e => { const id = evaluationExposureId(req.user.id, e); return id && !existing.has(id); });
-    if (exposures.length) await store.transaction(draft => { for (const e of exposures) exposeEvaluation(draft, req.user.id, e); });
+    if (exposures.length) {
+      if (store.recordExposures) await store.recordExposures(evaluationExposures(req.user.id, exposures));
+      else await store.transaction(draft => { for (const e of exposures) exposeEvaluation(draft, req.user.id, e); });
+    }
     res.json(dashboard);
   });
   app.get(`${prefix}/comparison-candidates`, requireAdmin, async (req, res) => {
@@ -36,7 +39,7 @@ export function mountModelRoutes(app, prefix, { store, registry, config, require
     res.json({ total: candidates.length, items: candidates.slice(0, 100).map(c => ({ id: c.id, clientName: c.client.name, country: c.country, date: c.date })) });
   });
   app.get(`${prefix}/models`, requireAdmin, async (_req, res) => {
-    const state = await store.read();
+    const state = store.readModelDirectory ? await store.readModelDirectory() : await store.read();
     const boundRegistry = registry.forState(state);
     const profiles = boundRegistry.list();
     for (const e of state.evaluations) {
@@ -119,7 +122,7 @@ export function mountModelRoutes(app, prefix, { store, registry, config, require
     reportFailure(completion); res.status(202).json({ job });
   });
   app.get(`${prefix}/evaluations/:id/attempts`, requireAdmin, async (req, res) => {
-    const state = ensureEvaluationState(await store.read());
+    const state = ensureEvaluationState(store.readEvaluationAttempts ? await store.readEvaluationAttempts(req.params.id) : await store.read());
     res.json({ tasks: state.tasks.filter(t => t.jobId === req.params.id).map(({ codeResults, profileStates, ...task }) => task), attempts: state.attempts.filter(a => a.jobId === req.params.id) });
   });
 }

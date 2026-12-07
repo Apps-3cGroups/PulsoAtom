@@ -41,7 +41,8 @@ export function mountLocalModelConfigurationRoutes(app, prefix, { store, registr
   };
   app.get(`${prefix}/models/local-configuration`, requireAdmin, async (req, res) => {
     emptyQuery.parse(req.query);
-    res.set('Cache-Control', 'no-store').json(snapshot(await store.read()));
+    const state = store.readSettings ? { settings: await store.readSettings() } : await store.read();
+    res.set('Cache-Control', 'no-store').json(snapshot(state));
   });
   app.get(`${prefix}/models/gateway/tools`, requireAdmin, async (req, res) => {
     emptyQuery.parse(req.query); realOnly();

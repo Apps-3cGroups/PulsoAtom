@@ -5,6 +5,7 @@ import { oneOffRuns } from './one-off-evaluations.js';
 import { isThursdayIngestionRun, readThursdayIngestionSnapshot } from './thursday-ingestion.js';
 import mysql from 'mysql2/promise';
 import { AppError } from './errors.js';
+import { normalizeSearchText } from './search-text.js';
 
 const READ_BATCH_SIZE = 300;
 const validateConversationIds = ids => {
@@ -261,6 +262,37 @@ export class AtomReader {
       }
     }
     return { conversations, countries: [...countriesById.values()].sort((a, b) => a.name.localeCompare(b.name, 'es')), loadedAt: new Date().toISOString() };
+  }
+  async readSearchMatches(conversations, query) {
+    const matches = new Map();
+    if (!query || !conversations.length) return matches;
+    const needle = normalizeSearchText(query);
+    const byDocument = new Map(conversations.map(c => [c.sourceDocumentId, c]));
+    const ids = [...byDocument.keys()];
+    const [agents] = await this.pool.query(`SELECT Nombre FROM ${this.tables.agents}`);
+    const agentNames = atomAgentNameIndex(agents);
+    for (let offset = 0; offset < ids.length; offset += 1000) {
+      const batch = ids.slice(offset, offset + 1000);
+      // SQL narrows the transfer; the same JS normalization as the existing
+      // search remains authoritative (including literal %, _ and accents).
+      const [rows] = await this.pool.execute(`SELECT IdDocumento, IdEvento, Texto, TipoOrigen,
+        RolEmisor, DeOrigen, Direccion, IdAsesor FROM ${this.tables.events}
+        WHERE IdDocumento IN (${batch.map(() => '?').join(',')})
+          AND TipoOrigen IN ('text','quickReply','interactive','template','file','call','geopoint')
+          AND (LOCATE(CONVERT(? USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+            CONVERT(Texto USING utf8mb4) COLLATE utf8mb4_unicode_ci) > 0
+            OR TipoOrigen IN ('file','call','geopoint'))
+        ORDER BY FechaHoraUtc, NumeroFila`, [...batch, needle]);
+      for (const row of rows) {
+        const conversation = byDocument.get(String(row.IdDocumento));
+        const type = mediaType(row.TipoOrigen);
+        const text = String(row.Texto || '').trim() || (type ? `[${type}]` : '');
+        if (!conversation || matches.has(conversation.id) || !normalizeSearchText(text).includes(needle)) continue;
+        matches.set(conversation.id, { id: String(row.IdEvento), text,
+          actor: atomMessageActor(row, { ClienteNombre: conversation.client.name, AsesorNombre: conversation.agent.name }, agentNames) });
+      }
+    }
+    return matches;
   }
   async hydrateOverview(conversations, evaluatedIds, fapConversationIds = new Set()) {
     const missing = [], keys = new Map();
