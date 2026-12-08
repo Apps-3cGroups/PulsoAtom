@@ -108,7 +108,8 @@ export default function Conversation() {
         {c.evaluation?.modelReviews?.length ? <ConversationModelReviews key={c.id} conversation={c} /> : <EmptyState title="Sin revisiones comparables" description="Aquí aparecerán las respuestas guardadas de cada modelo cuando estén disponibles." />}
       </>}
       {inspector === 'checklist' && <ConversationChecklist conversation={c} includeAll={checklistAll} onShowFlag={showFlag} />}
-      {inspector === 'flag' && selectedFlag && <ConversationFlagDetails conversation={c} variable={selectedFlag} index={messageFlags} onShowMessage={showMessage} onReview={action => setEditing({ variable: selectedFlag, action })} onChecklist={() => showChecklist(true)} />}
+      {inspector === 'flag' && selectedFlag && <ConversationFlagDetails conversation={c} variable={selectedFlag} index={messageFlags} onShowMessage={showMessage} onReview={action => setEditing({ variable: selectedFlag, action })} onChecklist={() => showChecklist(true)}
+        onValidateFap={c.fapShortagePilot && user?.role === 'admin' ? () => setValidatingFap(true) : undefined} />}
       {inspector === 'history' && (c.reviews.length ? <Timeline className="review-timeline" items={[...c.reviews].reverse().map(review => ({ color: review.action === 'refutar' ? 'blue' : review.action === 'levantar' ? 'purple' : 'gray', children: <div><b>{reviewActions[review.action]} · {c.variables.find(v => v.id === review.variableId)?.name}</b><p>{review.comment}</p><small className="muted">{review.authorName} · {clock.date(review.createdAt)} {clock.time(review.createdAt)}</small></div> }))} /> : <EmptyState title="Sin revisiones humanas" description="Aquí se conservarán las refutaciones, los flags humanos y las acciones de deshacer." />)}
     </Drawer>
     {editing && <ReviewModal conversation={c} editing={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); request.reload(); }} />}

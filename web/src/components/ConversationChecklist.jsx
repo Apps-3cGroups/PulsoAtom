@@ -11,6 +11,8 @@ import { classificationOf, flagVariables, unmarkedResultLabel, displayedVariable
 import { evidenceMessageLookup } from '../services/messageFlags';
 import PriceVerificationEvidence from './PriceVerificationEvidence';
 import SubstitutionVerificationEvidence from './SubstitutionVerificationEvidence';
+import FapVerificationEvidence from './FapVerificationEvidence';
+import { conversationFapResult } from '../services/fapVerification';
 
 const resultLabel = v => v.result.integration === 'onelake-substitution' && !v.review
   ? v.result.status === 'no_evaluado' ? 'Sustituto sin evaluar · consultar motivo'
@@ -47,7 +49,7 @@ export default function ConversationChecklist({ conversation, includeAll, onShow
   </section>;
 }
 
-export function ConversationFlagDetails({ conversation, variable: v, index, onShowMessage, onReview, onChecklist }) {
+export function ConversationFlagDetails({ conversation, variable: v, index, onShowMessage, onReview, onChecklist, onValidateFap }) {
   const clock = conversationClock(conversation);
   const sourceChanged = conversation.sourceChanged || conversation.evaluation?.sourceChanged;
   const canReview = !conversation.rawModelView && !sourceChanged && canReviewVariable(conversation, v);
@@ -77,10 +79,8 @@ export function ConversationFlagDetails({ conversation, variable: v, index, onSh
       clock={clock} onShowMessage={onShowMessage} />}
     {v.result.integration === 'onelake-substitution' && <SubstitutionVerificationEvidence verification={v.result.verification}
       clock={clock} onShowMessage={onShowMessage} />}
-    {v.result.integration === 'fap' && <Alert type="info" showIcon message="Verificación en FA Procesos"
-      description={<>Este resultado proviene de la verificación de faltantes. Para revisarlo, usa «Validar faltante» en el detalle de la conversación.
-        {v.result.verification?.checkedAt && <> Última consulta: {clock.dateTime(v.result.verification.checkedAt)}.</>}
-        {v.result.verification?.requestIds?.length > 0 && <> Referencia: {v.result.verification.requestIds.join(', ')}.</>}</>} />}
+    <FapVerificationEvidence result={conversationFapResult(conversation, v)} clock={clock}
+      onShowMessage={onShowMessage} onValidate={onValidateFap} />
     {comparison ? <FlagModelComparison variable={v} demo={conversation.demo} /> : <><div className="flag-criterion"><b>Criterio evaluado</b><p>{catalogText(v.definition)}</p>{v.condition && <p>{catalogText(v.condition)}</p>}</div><p className="muted">{v.result.reason || 'Sin justificación registrada.'}</p>{v.result.comparison?.codeOnly && <p className="muted">Resultado calculado por código; no representa dos votos de IA.</p>}</>}
     {savedEvidence.length > 0 && <section className="flag-linked-messages" aria-label="Evidencia guardada"><h3>Evidencia guardada</h3>{savedEvidence.map(({ evidence, source }, position) => {
       const message = resolveEvidence(evidence);
