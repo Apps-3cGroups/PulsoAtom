@@ -3,6 +3,8 @@ import { hasCompleteLocalModelPair } from './operational-evaluation.js';
 import { agreedProductNames, extractPriceClaims, samePresentation } from './price-claims.js';
 import { lookupCurrentPrice, productMatchesName } from './services/onelake-prices.js';
 import { queryForFlag } from './onelake-flag-queries.js';
+import { BUSINESS_HOURS_POLICY_VERSION } from './business-hours-policy.js';
+import { evaluateBusinessHours, businessHoursChecklist } from './business-hours-review.js';
 import { PRICE_FLAG, PRICE_POLICY_VERSION, PRICE_TOLERANCE_CENTS, priceCountries, priceCents,
   priceReasons, pendingPriceResult } from './price-policy.js';
 
@@ -21,12 +23,13 @@ export function enqueuePriceAfterEvaluation(state, job, conversation) {
     sourceHash: evaluation.sourceHash, jobId: job.id, evaluationIds: ids, catalogVersion: ref.version,
     country: conversation.country, policyVersion: PRICE_POLICY_VERSION,
     productNames: agreedProductNames(evaluations, conversation.messages) };
+  if (job.businessHoursPolicyVersion === BUSINESS_HOURS_POLICY_VERSION) check.businessHoursPolicyVersion = BUSINESS_HOURS_POLICY_VERSION;
   check.id = digest([check.conversationId, check.sourceHash, job.id, ids, ref.version, PRICE_POLICY_VERSION]);
   state.priceAutomaticChecks = [check];
   return true;
 }
 
-export async function evaluateCurrentPrices({ check, conversation, lookup = lookupCurrentPrice, now = () => new Date(), renew = async () => {}, journal }) {
+async function evaluatePricesOnly({ check, conversation, lookup = lookupCurrentPrice, now = () => new Date(), renew = async () => {}, journal }) {
   const scope = priceCountries[conversation.country];
   const result = { ...check, checkedAt: now().toISOString(), source: 'catalogo_productos.precio_producto',
     reference: 'current', toleranceCents: PRICE_TOLERANCE_CENTS, unit: scope?.unit || null,
@@ -79,7 +82,7 @@ export async function evaluateCurrentPrices({ check, conversation, lookup = look
   return { result, retry };
 }
 
-export function priceChecklistResult({ variable, conversation, evaluation, reviews = [] }) {
+function priceOnlyChecklistResult({ variable, conversation, evaluation, reviews = [] }) {
   const pending = reason => pendingPriceResult(variable, reason);
   if (!evaluation || evaluation.sourceHash !== sourceFingerprint(conversation)) return pending('Se requiere una evaluación de la versión actual de la conversación.');
   const review = reviews.find(r => r.conversationId === conversation.id && r.sourceHash === evaluation.sourceHash
@@ -117,7 +120,44 @@ export function priceChecklistResult({ variable, conversation, evaluation, revie
   return result;
 }
 
-export function startPriceWorker(store, { lookup, intervalMs = 5000, now = () => new Date() } = {}) {
+export async function evaluateCurrentPrices(options) {
+  const outcome = await evaluatePricesOnly(options);
+  if (options.check.businessHoursPolicyVersion === BUSINESS_HOURS_POLICY_VERSION) {
+    const hours = await evaluateBusinessHours({ ...options, lookup: options.hoursLookup });
+    outcome.result.businessHours = hours.result;
+    outcome.retry ||= hours.retry;
+  }
+  return outcome;
+}
+
+export function priceChecklistResult(options) {
+  const result = priceOnlyChecklistResult(options);
+  const { variable, conversation, evaluation, reviews = [] } = options;
+  if (variable.businessHoursPolicyVersion !== BUSINESS_HOURS_POLICY_VERSION) return result;
+  const review = evaluation && evaluation.sourceHash === sourceFingerprint(conversation) && reviews.find(r =>
+    r.conversationId === conversation.id && r.documentId === conversation.sourceDocumentId && r.country === conversation.country
+    && r.sourceHash === evaluation.sourceHash && r.jobId === evaluation.jobId && r.catalogVersion === variable.version
+    && r.policyVersion === PRICE_POLICY_VERSION && r.businessHoursPolicyVersion === BUSINESS_HOURS_POLICY_VERSION
+    && r.evaluationIds?.length === 2 && r.evaluationIds.every(id => evaluation.modelReviews?.some(m => m.evaluationId === id)));
+  const hours = businessHoursChecklist(review?.businessHours, conversation);
+  const price = { status: result.status, value: result.value, reason: result.reason, notApplicable: review?.reason === 'sin_precios' };
+  result.verification = { cases: [], ...result.verification, businessHours: hours, priceOutcome: price };
+  result.comparison = { codeOnly: true, cells: [], label: 'Precios actuales y horarios generales de sucursales' };
+  result.codeRule = 'pulso-current-price-and-hours-v1';
+  const different = price.value === 1 || hours.value === 1;
+  const complete = (price.notApplicable || price.status === 'evaluado') && (hours.notApplicable || hours.status === 'evaluado')
+    && (price.status === 'evaluado' || hours.status === 'evaluado');
+  result.status = different || complete ? 'evaluado' : 'no_evaluado';
+  result.value = different ? 1 : complete ? 0 : null;
+  result.evidence = [...new Map([...result.evidence, ...hours.evidence].map(e => [e.messageId, e])).values()];
+  result.reason = different ? [price.value === 1 ? price.reason : null, hours.value === 1 ? hours.reason : null].filter(Boolean).join(' ')
+    : complete ? 'La información verificable coincide con las referencias actuales consultadas.'
+      : [!price.notApplicable && price.status !== 'evaluado' ? price.reason : null,
+        !hours.notApplicable && hours.status !== 'evaluado' ? hours.reason : null].filter(Boolean).join(' ') || price.reason;
+  return result;
+}
+
+export function startPriceWorker(store, { lookup, hoursLookup, intervalMs = 5000, now = () => new Date() } = {}) {
   let active = null, stopped = false;
   const repository = store.priceVerifications;
   const drain = async () => {
@@ -132,7 +172,7 @@ export function startPriceWorker(store, { lookup, intervalMs = 5000, now = () =>
           || evaluation?.jobId !== check.jobId || !hasCompleteLocalModelPair(evaluation)) {
           await repository.finish(check, null); continue;
         }
-        const { result, retry } = await evaluateCurrentPrices({ check, conversation, lookup, now, journal: store.oneLakeQueries,
+        const { result, retry } = await evaluateCurrentPrices({ check, conversation, lookup, hoursLookup, now, journal: store.oneLakeQueries,
           renew: async () => { if (repository.renew && !await repository.renew(check)) throw Object.assign(new Error('La reserva venció.'), { code: 'PRICE_LEASE_LOST' }); } });
         await repository.finish(check, result, retry && check.attempts < 3 ? new Date(now().getTime() + check.attempts * 30000) : null);
       } catch (error) {

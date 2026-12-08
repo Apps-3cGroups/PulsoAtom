@@ -79,3 +79,9 @@ export function identityDatabaseConfig() {
     },
   };
 }
+
+export function businessHoursDatabaseConfig() {
+  const atom = atomDatabaseConfig();
+  if (!atom) return null;
+  return { ...atom.connection, database: 'dbpqiygwlvvnhg', connectionLimit: 2 };
+}

@@ -18,6 +18,7 @@ import { GEMMA_OUTPUT_SCHEMA_VERSION } from './services/gemmaSchema.js';
 import { enqueueFapAfterEvaluation } from './fap-automatic-review.js';
 import { enqueuePriceAfterEvaluation } from './price-review.js';
 import { PRICE_POLICY_VERSION } from './price-policy.js';
+import { BUSINESS_HOURS_POLICY_VERSION } from './business-hours-policy.js';
 import { enqueueSubstitutionsAfterEvaluation } from './substitution-review.js';
 import { SUBSTITUTION_POLICY_VERSION } from './substitution-policy.js';
 
@@ -212,6 +213,7 @@ export async function startEvaluationBatch(store, evaluator, options = {}) {
   const job = { id: randomUUID(), purpose, status: options.automation ? 'queued' : 'running',
     fapChecklistVersion: 2,
     pricePolicyVersion: PRICE_POLICY_VERSION,
+    businessHoursPolicyVersion: BUSINESS_HOURS_POLICY_VERSION,
     substitutionPolicyVersion: SUBSTITUTION_POLICY_VERSION,
     ...(options.automation ? { automation: structuredClone(options.automation), dailyActivity: { date: options.automation.activityDate, timezone: options.automation.configuration.timezone }, conversationCountries: Object.fromEntries(candidates.map(c => [c.id, c.country])) } : {}),
     runtimeConfiguration: runtime, promptSnapshot: freezePrompts(registry, [...profiles, fallback].filter(Boolean), runtime, options.automation?.configurationVersion || state.settings.version),

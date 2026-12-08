@@ -277,6 +277,7 @@ jobs:
           fi
 
           echo "Checking PulsoAtom health and web"
+          node "$API/scripts/check-business-hours.js"
           curl --fail --silent --show-error --retry 6 --retry-delay 2 --retry-connrefused --max-time 15 http://127.0.0.1:4001/pulsoAtom/api/health
           printf '\n'
           curl --fail --silent --show-error --retry 6 --retry-delay 2 --retry-connrefused --max-time 15 -o /dev/null -w 'WEB HTTP %{http_code}\n' http://127.0.0.1:3000/pulsoAtom/

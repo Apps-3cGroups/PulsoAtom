@@ -31,7 +31,7 @@ function MarkCard({ variable, messageCount, selected, onSelectFlag, onShowFlag, 
   const classification = classificationOf(variable);
   const source = variable.kind === 'refuted' ? 'Refutado por humano'
     : variable.kind === 'human' || variable.origin === 'human' ? 'Flag humano'
-      : variable.result?.integration === 'onelake-price' ? 'Comparado con el precio actual de OneLake'
+      : variable.result?.integration === 'onelake-price' ? variable.result.verification?.businessHours ? 'Verificado con precios y horarios actuales' : 'Comparado con el precio actual de OneLake'
       : variable.result?.integration === 'onelake-substitution' ? 'Verificado con el sustituto declarado en OneLake'
       : variable.result?.integration === 'fap' ? 'Verificado en FA Procesos'
       : variable.historical ? 'Coincidencia histórica de ambos modelos' : variable.dualDetected ? 'Detectado por ambos modelos' : 'Detectado por la IA';

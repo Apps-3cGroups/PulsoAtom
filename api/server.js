@@ -1,4 +1,4 @@
-import { config, databaseConfig, atomDatabaseConfig, identityDatabaseConfig } from './src/config.js';
+import { config, databaseConfig, atomDatabaseConfig, identityDatabaseConfig, businessHoursDatabaseConfig } from './src/config.js';
 import { AtomHistoryStore, DemoStore, MysqlStore, UnconfiguredStore } from './src/store.js';
 import { AtomReader } from './src/atom.js';
 import { createApp } from './src/app.js';
@@ -11,21 +11,24 @@ import { startPriceWorker } from './src/price-review.js';
 import { migratePriceCatalog } from './src/price-catalog-migration.js';
 import { startSubstitutionWorker } from './src/substitution-review.js';
 import { migrateSubstitutionCatalog } from './src/substitution-catalog-migration.js';
+import { BranchHoursService } from './src/services/branch-hours.js';
+import { migrateBusinessHoursCatalog } from './src/business-hours-catalog-migration.js';
 
 // CAMBIAR AQUÍ LA RUTA BASE DEL PORTAL: BASE_PATH en api/.env.
 const options = databaseConfig();
 const atomOptions = config.demo ? null : atomDatabaseConfig();
 const identityOptions = config.demo ? null : identityDatabaseConfig();
+const businessHours = config.demo ? null : new BranchHoursService(businessHoursDatabaseConfig());
 const store = config.demo ? await new DemoStore(config.demoFile).init() : options ? atomOptions ? new AtomHistoryStore(new MysqlStore(options), new AtomReader(atomOptions, config.timezone)) : new MysqlStore(options) : new UnconfiguredStore();
 // Apply the data revision before starting any scheduler or accepting evaluations.
 // An unconfigured instance must retain its existing configuration-required health response.
-if (!config.demo && options) await store.catalogTransaction(state => { migrateCatalogV5(state); migratePriceCatalog(state); migrateSubstitutionCatalog(state); });
+if (!config.demo && options) await store.catalogTransaction(state => { migrateCatalogV5(state); migratePriceCatalog(state); migrateSubstitutionCatalog(state); migrateBusinessHoursCatalog(state); });
 if (store.supportsAutomaticFap) store.automaticFapWorker = startFapAutomaticWorker(store);
-if (store.supportsAutomaticPrices) store.automaticPriceWorker = startPriceWorker(store);
+if (store.supportsAutomaticPrices) store.automaticPriceWorker = startPriceWorker(store, { hoursLookup: input => businessHours.lookup(input) });
 if (store.supportsAutomaticSubstitutions) store.automaticSubstitutionWorker = startSubstitutionWorker(store);
 const evaluator = registryFromEnv({ demo: config.demo });
 const identity = identityOptions ? identityOptions.mode === 'person-email' ? new Somos3cPersonIdentity(identityOptions) : new Somos3cIdentity(identityOptions) : null;
-const app = createApp(store, config, evaluator, identity);
+const app = createApp(store, config, evaluator, identity, {}, { businessHours });
 // Configuration can be completed in the portal after boot. Each tick checks the
 // saved policy before doing any work; no process restart is needed after edits.
 const stopScheduler = !config.demo && atomOptions
@@ -36,5 +39,5 @@ const server = app.listen(config.port, config.host, () => {
 });
 for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
   stopScheduler();
-  server.close(async () => { await Promise.all([store.close(), identity?.close()]); process.exit(0); });
+  server.close(async () => { await store.close(); await Promise.all([identity?.close(), businessHours?.close()]); process.exit(0); });
 });

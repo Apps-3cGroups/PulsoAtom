@@ -23,8 +23,9 @@ export class OneLakeFlagQueryStore {
 }
 
 function responseEvidence(integration, result) {
-  const rows = integration === 'fap' ? result.matches : result.products;
+  const rows = integration === 'branch-hours' ? result.branches : integration === 'fap' ? result.matches : result.products;
   const fields = integration === 'fap' ? ['recordId', 'product', 'regionalProductCode', 'branch', 'enteredAt']
+    : integration === 'branch-hours' ? ['id', 'country', 'countryId', 'unit', 'code', 'name', 'active', 'administrative', 'rawOpening', 'rawClosing', 'opening', 'closing', 'comparable', 'reason', 'explanation']
     : ['unit', 'code', 'localCode', 'name', 'presentation', 'purchaseUnit', 'fractionUnit', 'price', 'active',
       'substituteCode', 'substituteName', 'substituted'];
   return { complete: integration === 'fap' ? result.complete === true : Array.isArray(rows) && result.truncated === false,
@@ -43,7 +44,7 @@ function responseEvidence(integration, result) {
 export async function queryForFlag({ journal, check, integration, scope, origin = 'automatic', lookup, now = () => new Date() }) {
   if (!journal) return lookup();
   const flagIds = integration === 'fap' ? Object.keys(fapIndicators).filter(id => fapIndicators[id].type === check.type)
-    : integration === 'onelake-price' ? [PRICE_FLAG] : (check.catalogVersions || []).filter(ref => ref.active).map(ref => ref.id);
+    : ['onelake-price', 'branch-hours'].includes(integration) ? [PRICE_FLAG] : (check.catalogVersions || []).filter(ref => ref.active).map(ref => ref.id);
   const row = { id: randomUUID(), integration, flagIds, origin,
     ...pick(check, ['conversationId', 'documentId', 'sourceHash', 'evaluationIds', 'jobId', 'messageId', 'type']),
     scope: pick(scope, ['country', 'unit', 'productName', 'regionalProductCode', 'branch', 'faUsername', 'reportedAt', 'checkedAt']),

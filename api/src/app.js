@@ -1,6 +1,7 @@
 import { mountAutomationRoutes } from './automation-routes.js';
 import { mountAdvisorMappingRoutes } from './advisor-mapping-routes.js';
 import { mountFapConversationRoutes } from './fap-conversation-routes.js';
+import { mountBusinessHoursRoutes } from './business-hours-routes.js';
 import { presentFapPilot } from './fap-shortage-pilot.js';
 import { applyReviewSelection, publicReviewSelection } from './review-selection.js';
 import { sendNavigationJson } from './navigation-response.js';
@@ -163,6 +164,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     res.clearCookie(cookieName, { path: basePath, httpOnly: true, sameSite: 'strict', secure: config.secureCookie }).status(204).end();
   });
   app.use(prefix, requireUser);
+  mountBusinessHoursRoutes(app, prefix, { service: modelServices.businessHours, config });
   mountModelRoutes(app, prefix, { store, registry, config, requireAdmin, readHistory, reviewHistory, ...modelServices });
   mountTdRoutes(app, prefix, requireAdmin, { enabled: !config.demo, ...tdServices });
   mountAdvisorMappingRoutes(app, prefix, { store, requireAdmin, config });
