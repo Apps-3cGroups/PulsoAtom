@@ -5,6 +5,7 @@ import { priceCountries } from './price-policy.js';
 import { normalizeFapProductName as normalize, hasIdentifiedFapProductName } from './services/fap-product-name.js';
 import { productMatchesName, priceSearchTerms } from './services/onelake-prices.js';
 import { lookupSubstitutions } from './services/onelake-substitutions.js';
+import { queryForFlag } from './onelake-flag-queries.js';
 import { SUBSTITUTION_POLICY_VERSION, substitutionIndicators, isSubstitutionIndicator,
   pendingSubstitutionResult, substitutionReasons } from './substitution-policy.js';
 
@@ -99,7 +100,7 @@ export function substitutionCase(conversation, item, offers) {
     ownBrandOmitted: brand === null ? unknown('marca_sin_identificar') : brand ? offerDecision(conversation, item, offers, true) : decision(0, 'no_marca_propia') };
 }
 
-export async function evaluateSubstitutions({ check, conversation, lookup = lookupSubstitutions, now = () => new Date(), renew = async () => {} }) {
+export async function evaluateSubstitutions({ check, conversation, lookup = lookupSubstitutions, now = () => new Date(), renew = async () => {}, journal }) {
   const result = { ...check, unit: priceCountries[conversation.country]?.unit || null, source: 'catalogo_productos',
     checkedAt: now().toISOString(), reference: 'current', cases: [] };
   delete result.token; delete result.attempts;
@@ -113,7 +114,9 @@ export async function evaluateSubstitutions({ check, conversation, lookup = look
     const item = { productName, requestEvidence: requested ? [{ messageId: String(requested.id), quote: requested.text }] : [] };
     result.cases.push(item);
     try {
-      const response = await lookup({ country: conversation.country, productName });
+      const response = await queryForFlag({ journal, check: { ...check, messageId: requested && String(requested.id) },
+        integration: 'onelake-substitution', now, scope: { country: conversation.country, unit: result.unit, productName },
+        lookup: () => lookup({ country: conversation.country, productName }) });
       Object.assign(item, { unit: response.unit, checkedAt: response.checkedAt, requestId: response.requestId, truncated: response.truncated });
       if (response.truncated || !Array.isArray(response.products)) item.reason = 'consulta_incompleta';
       else if (response.products.length !== 1) item.reason = response.products.length ? 'producto_ambiguo' : 'sin_coincidencia';
@@ -173,7 +176,7 @@ export function startSubstitutionWorker(store, { lookup, intervalMs = 5000, now 
         const evaluation = conversation && selectedEvaluation(state, conversation);
         if (!conversation || conversation.sourceDocumentId !== check.documentId || sourceFingerprint(conversation) !== check.sourceHash
           || evaluation?.jobId !== check.jobId || !hasCompleteLocalModelPair(evaluation)) { await repository.finish(check, null); continue; }
-        const { result, retry } = await evaluateSubstitutions({ check, conversation, lookup, now,
+        const { result, retry } = await evaluateSubstitutions({ check, conversation, lookup, now, journal: store.oneLakeQueries,
           renew: async () => { if (!await repository.renew(check)) throw Object.assign(new Error('La reserva venció.'), { code: 'SUBSTITUTION_LEASE_LOST' }); } });
         await repository.finish(check, result, retry && check.attempts < 3 ? new Date(now().getTime() + check.attempts * 30000) : null);
       } catch (error) {

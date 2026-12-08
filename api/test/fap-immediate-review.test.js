@@ -8,6 +8,7 @@ import { fixture } from './fixtures/fap-state.js';
 import { sourceFingerprint } from '../src/evaluation-context.js';
 import { FapShortagePilotStore } from '../src/fap-shortage-pilot-store.js';
 import { hasIdentifiedFapProductName } from '../src/services/fap-product-name.js';
+import { memoryJournal } from './fixtures/onelake-journal.js';
 
 const ID = 'asistente_no_registro_faltante_agotado';
 const env = { GATEWAY_BASE_URL: 'https://gateway.example.invalid', GATEWAY_PORTAL_KEY: 'portal-pulso', AGENT_SHARED_TOKEN: 'test-only-synthetic-token' };
@@ -69,8 +70,8 @@ for (const [country, unit] of Object.entries({ HN: 'FA', PA: 'FP', GT: 'FG', SV:
     assert.equal(check.country, country); assert.equal(check.productName, 'producto de prueba');
     assert.equal(enqueueFapAfterEvaluation(f.state, job, f.c), true);
     assert.equal(f.state.fapAutomaticChecks[0].id, check.id);
-    const now = new Date('2026-11-27T13:00:00.000Z');
-    await runAutomaticFapCheck({ check, units: fapCountryUnits({}), now,
+    const now = new Date('2026-11-27T13:00:00.000Z'), journal = memoryJournal();
+    await runAutomaticFapCheck({ check, units: fapCountryUnits({}), now, journal,
       reader: { async read() { return { conversations: [f.c] }; }, async readFapPilotEvents() {
         return [{ country, documentId: f.c.sourceDocumentId, messageId: check.messageId, reportedAt: check.reportedAt, atomAdvisorId: '9' }];
       } }, advisorMappings: { async list() { return f.state.advisorMappings; } },
@@ -84,7 +85,7 @@ for (const [country, unit] of Object.entries({ HN: 'FA', PA: 'FP', GT: 'FG', SV:
     assert.equal(f.result().effective, true);
     // A real execution starts with this conversation's queued check; the only
     // substitute in this test is the external response, never a saved verdict.
-    await runAutomaticFapCheck({ check, units: fapCountryUnits({}), now,
+    await runAutomaticFapCheck({ check, units: fapCountryUnits({}), now, journal,
       reader: { async read() { return { conversations: [f.c] }; }, async readFapPilotEvents() {
         return [{ country, documentId: f.c.sourceDocumentId, messageId: check.messageId, reportedAt: check.reportedAt, atomAdvisorId: '9' }];
       } }, advisorMappings: { async list() { return f.state.advisorMappings; } },
@@ -97,7 +98,9 @@ for (const [country, unit] of Object.entries({ HN: 'FA', PA: 'FP', GT: 'FG', SV:
             product: check.productName, branch: `${unit}01`, regionalProductCode: 'synthetic-product',
             enteredAt: '2026-11-27T12:30:00Z' }] };
       } });
+    f.state.oneLakeQueries = journal.rows();
     const registered = f.result();
+    assert.deepEqual(registered.result.verification.consultations.map(q => q.requestId), ['query-now', 'query-registered']);
     assert.equal(registered.result.value, 0);
     assert.equal(registered.effective, false);
     assert.equal(f.view().variables.find(v => v.id === 'faltante_agotado').effective, true);

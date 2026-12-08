@@ -3,6 +3,7 @@ import { conversationFapInput, conversationFapNameInput, fapConversationId, fapP
 import { fapReportTime, findAdvisorFapImmediate } from './services/advisor-fap-shortages.js';
 import { fapCountryUnits } from './fap-policy.js';
 import { verifyImmediateFap } from './fap-immediate-review.js';
+import { queryForFlag } from './onelake-flag-queries.js';
 
 export function mountFapConversationRoutes(app, prefix, { store, requireAdmin, config,
   lookup = findAdvisorFapImmediate, units = fapCountryUnits() }) {
@@ -38,13 +39,14 @@ export function mountFapConversationRoutes(app, prefix, { store, requireAdmin, c
   });
   app.get(`${path}/matches`, requireAdmin, async (req, res) => {
     const input = conversationFapNameInput.parse(req.query), now = new Date();
-    const { candidate, mapping } = await selectedCase(req.params.id, input, now);
+    const { candidate, mapping, country } = await selectedCase(req.params.id, input, now);
     if (Date.parse(candidate.reportedAt) < fapPilotWindow(now).from.getTime()) {
       return res.set('Cache-Control', 'no-store').json({ items: [], truncated: false, reason: 'fuera_de_retencion' });
     }
     const { unit, branch, productName } = input;
-    const result = await lookup({ mapping, input: { unit, branch, productName,
-      reportedAt: candidate.reportedAt, checkedAt: now.toISOString() } });
+    const query = { unit, branch, productName, reportedAt: candidate.reportedAt, checkedAt: now.toISOString() };
+    const result = await queryForFlag({ journal: store.oneLakeQueries, check: candidate, integration: 'fap', origin: 'manual_search',
+      scope: { ...query, country, faUsername: mapping.faUsername }, lookup: () => lookup({ mapping, input: query }) });
     const items = result.matches.map(row => ({ id: row.id, product: row.product,
       regionalProductCode: row.regionalProductCode, branch: row.branch, recordId: row.recordId,
       enteredAt: new Date(fapReportTime(row.enteredAt)).toISOString() }));
@@ -57,7 +59,7 @@ export function mountFapConversationRoutes(app, prefix, { store, requireAdmin, c
     await verifyImmediateFap({ check: { ...candidate, productName: input.productName }, mapping,
       country, unit: input.unit, branch: input.branch, regionalProductCode: input.regionalProductCode,
       selectedMatchId: input.matchId, origin: 'manual', adminId: req.user.id,
-      repository: store.fapShortagePilot, now, lookup });
+      repository: store.fapShortagePilot, now, lookup, journal: store.oneLakeQueries });
     res.status(204).end();
   });
 }

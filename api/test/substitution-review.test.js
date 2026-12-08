@@ -13,6 +13,7 @@ import { supportsCodeVariable } from '../src/code-evaluator.js';
 import { enableNavigationSummaryCache } from '../src/navigation-cache.js';
 import { SubstitutionVerificationStore } from '../src/substitution-verification-store.js';
 import { MysqlStore } from '../src/store.js';
+import { memoryJournal } from './fixtures/onelake-journal.js';
 
 const date = '2026-12-08T15:00:00.000Z';
 const name = 'Producto Prueba 5 mg';
@@ -55,6 +56,19 @@ function fixture(country = 'HN', offer = 0, text = 'Gracias por consultar.') {
   const values = () => Object.fromEntries(view().variables.filter(v => Object.hasOwn(substitutionIndicators, v.id)).map(v => [substitutionIndicators[v.id].field, v.result.value]));
   return { state, c, pair, job, response, run, view, values, requeue: () => { check = enqueue(); }, get check() { return check; }, calls: () => calls };
 }
+
+test('one substitution lookup is preserved in all four related flags with its declared target and original request', async () => {
+  const f = fixture(), journal = memoryJournal();
+  await f.run({ journal }); f.state.oneLakeQueries = journal.rows();
+  assert.equal(journal.rows().length, 1);
+  for (const v of f.view().variables.filter(v => Object.hasOwn(substitutionIndicators, v.id))) {
+    const [query] = v.result.verification.consultations;
+    assert.equal(query.messageId, 'm0');
+    assert.equal(query.response.items[0].substituteCode, '2');
+    assert.equal(query.response.items[0].substitutes[0].ownBrand, 'Marca Propia');
+    assert.equal(query.requestId, 'synthetic-onelake');
+  }
+});
 
 for (const country of Object.keys(priceCountries)) test(`${country}: declared substitute and private brand produce the four saved checks in the same country`, async () => {
   const f = fixture(country); await f.run();

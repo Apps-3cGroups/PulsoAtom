@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { memoryJournal } from './fixtures/onelake-journal.js';
 import assert from 'node:assert/strict';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
@@ -185,6 +186,7 @@ test('busca descripciones por similitud en las 48 horas del usuario, incluyendo 
 
 test('la ruta inmediata exige seleccionar y volver a comprobar el registro y guarda la ausencia verificada', async () => {
   const app = express();
+  const journal = memoryJournal();
   app.use(express.json());
   const current = { ...candidate, reportedAt: new Date(Date.now() - 72 * 3600000).toISOString() };
   const matchId = '3'.repeat(64);
@@ -193,7 +195,7 @@ test('la ruta inmediata exige seleccionar y volver a comprobar el registro y gua
   const writes = [];
   mountFapConversationRoutes(app, '/api', {
     config: { demo: false },
-    store: { async readFapConversationCandidates() { return { candidates: [current], mappings: [mapping] }; },
+    store: { oneLakeQueries: journal, async readFapConversationCandidates() { return { candidates: [current], mappings: [mapping] }; },
       fapShortagePilot: { async save(result) { writes.push(...result); } } },
     requireAdmin(req, res, next) { req.user = { id: 'admin-test' }; next(); },
     async lookup({ mapping: resolved, input }) {
@@ -229,6 +231,10 @@ test('la ruta inmediata exige seleccionar y volver a comprobar el registro y gua
   assert.equal(writes[2].id, writes[0].id);
   assert.equal(presentFapPilot([writes[2]], []).cases.length, 1);
   assert.equal(calls, 6);
+  assert.equal(journal.rows().length, 6);
+  assert.equal(journal.rows()[0].origin, 'manual_search');
+  assert.equal(journal.rows()[0].response.items[0].recordId, '009');
+  assert.ok(journal.rows().slice(1).every(row => row.origin === 'manual'));
 });
 
 test('confirma omisión con carga certificada y mantiene pendientes las consultas ambiguas o truncadas', async () => {

@@ -33,7 +33,7 @@ export async function lookupCurrentPrice({ country, productName, env = process.e
   const { response, requestId } = await client.invoke({ toolKey: 'onelake', method: 'POST', path: '/query',
     operation: 'verificar-precio-actual', body: { query, max_rows: 30 } });
   const checkedAt = now().toISOString();
-  const invalid = () => new AppError(502, 'OneLake devolvió datos de precio incompletos.', 'INVALID_PRICE_RESPONSE');
+  const invalid = () => Object.assign(new AppError(502, 'OneLake devolvió datos de precio incompletos.', 'INVALID_PRICE_RESPONSE'), { requestId });
   if (!requestId || !Array.isArray(response?.columns) || Object.keys(fields).some(f => !response.columns.includes(f))
     || !Array.isArray(response.rows) || response.rows.length > 30 || response.row_count !== response.rows.length
     || typeof response.truncated !== 'boolean') throw invalid();

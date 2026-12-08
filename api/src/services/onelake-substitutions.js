@@ -32,7 +32,7 @@ export async function lookupSubstitutions({ country, productName, env = process.
   const { response, requestId } = await client.invoke({ toolKey: 'onelake', method: 'POST', path: '/query',
     operation: 'verificar-sustituto-declarado', body: { query, max_rows: 50 } });
   const keys = [...Object.keys(fields), ...Object.keys(targetFields).map(k => `target_${k}`)];
-  const invalid = () => new AppError(502, 'OneLake devolvió una relación de sustitución incompleta.', 'INVALID_SUBSTITUTION_RESPONSE');
+  const invalid = () => Object.assign(new AppError(502, 'OneLake devolvió una relación de sustitución incompleta.', 'INVALID_SUBSTITUTION_RESPONSE'), { requestId });
   if (!requestId || !Array.isArray(response?.columns) || keys.some(k => !response.columns.includes(k))
     || !Array.isArray(response.rows) || response.rows.length > 50 || response.row_count !== response.rows.length
     || typeof response.truncated !== 'boolean') throw invalid();

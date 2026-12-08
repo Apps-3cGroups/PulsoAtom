@@ -346,6 +346,9 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     const conversation = state.conversations.find(c => c.id === req.params.id);
     if (!conversation) throw new AppError(404, 'No se encontró esta conversación.', 'NOT_FOUND');
     await expose(state, req.user.id, [conversation], query.modelProfileId);
+    if (!config.demo && !query.modelProfileId && store.oneLakeQueries) {
+      state.oneLakeQueries = await store.oneLakeQueries.readForConversation(conversation.id, sourceFingerprint(conversation));
+    }
     const detail = conversationView(state, conversation, viewContext(state, query.modelProfileId), true);
     if (!config.demo && !query.modelProfileId && store.fapShortagePilot) {
       const checks = await store.fapShortagePilot.readForConversation(conversation.id, sourceFingerprint(conversation));

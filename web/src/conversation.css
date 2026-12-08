@@ -100,6 +100,10 @@
 .fap-verification-case { padding-block: 18px; border-bottom: 1px solid var(--border); margin-bottom: 16px; overflow-wrap: anywhere; }
 .fap-verification-case .evidence-quote { white-space: pre-wrap; }
 .fap-verification-case details { margin-top: 10px; color: var(--muted); }
+.onelake-consultations { margin-block: 22px; }
+.onelake-consultation { padding-block: 14px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.onelake-consultation summary { cursor: pointer; font-weight: 500; margin-bottom: 12px; }
+.onelake-response-item { padding-block: 10px; border-top: 1px solid var(--border); }
 .review-evidence-preview { max-height: 220px; overflow: auto; margin-bottom: 20px; }
 .review-evidence-preview p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-flag-card:focus-visible, .checklist-summary-row:focus-visible { outline: 3px solid #5aa48e; outline-offset: 3px; }

@@ -13,6 +13,7 @@ import { MysqlStore } from '../src/store.js';
 import { supportsAiVariable } from '../src/evaluator.js';
 import { supportsCodeVariable } from '../src/code-evaluator.js';
 import { enableNavigationSummaryCache } from '../src/navigation-cache.js';
+import { memoryJournal } from './fixtures/onelake-journal.js';
 
 const date = '2026-12-07T20:00:00.000Z', name = 'Xirmen 5 mg';
 const product = { unit: 'FA', code: '1101111', localCode: '1111', name, presentation: 'Frasco', purchaseUnit: '1', fractionUnit: '1', price: '100.00' };
@@ -51,6 +52,19 @@ function fixture(country = 'HN', quote = `${name} frasco: HNL 100.02`) {
   const view = () => conversationView(state, c, undefined, true);
   return { state, variable, c, pair, job, check, response, run, view, calls: () => calls };
 }
+test('price flag retains a failed query and all candidates from the retry without treating ambiguity as a verdict', async () => {
+  const f = fixture(), journal = memoryJournal();
+  await f.run({ journal, lookup: async () => { throw Object.assign(new Error('upstream'), { code: 'ONELAKE_QUERY_FAILED' }); } });
+  f.response.products.push({ ...product, code: 'other', name: `${name} presentación alternativa` });
+  await f.run({ journal });
+  f.state.oneLakeQueries = journal.rows();
+  const result = f.view().variables.find(v => v.id === PRICE_FLAG).result;
+  assert.equal(result.value, null);
+  assert.deepEqual(result.verification.consultations.map(q => q.status), ['error', 'completed']);
+  assert.equal(result.verification.consultations[1].response.items.length, 2);
+  assert.equal(result.verification.consultations[1].response.items[0].priceCents, 10000);
+});
+
 test('decimal rounding and the exact one-cent boundary do not use floating point subtraction', async () => {
   assert.equal(priceCents('1.005'), 101); assert.equal(priceCents('1.0049'), 100);
   assert.equal(priceCents('100.010'), 10001); assert.equal(priceCents('0.004'), 0);

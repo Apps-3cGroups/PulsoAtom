@@ -129,7 +129,11 @@ export class GatewayApiClient {
       || typeof envelope.ok !== 'boolean' || !Number.isInteger(envelope.upstream_status_code)) throw invalidEnvelope();
     const status = envelope.upstream_status_code;
     if (status < 100 || status > 599) throw invalidEnvelope();
-    if (status < 200 || status >= 300) throw upstreamError(status, `${method} ${path}`, envelope.response);
+    if (status < 200 || status >= 300) {
+      const error = upstreamError(status, `${method} ${path}`, envelope.response);
+      if (toolKey === 'onelake' && requestIdPattern.test(envelope.request_uuid || '')) error.requestId = envelope.request_uuid;
+      throw error;
+    }
     if (!envelope.ok || envelope.tool_key !== toolKey || envelope.method !== method || envelope.path !== path
       || !requestIdPattern.test(envelope.request_uuid || '') || !Object.hasOwn(envelope, 'response')) throw invalidEnvelope();
     return { response: envelope.response, requestId: envelope.request_uuid,

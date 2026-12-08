@@ -2,6 +2,7 @@ import { digest, selectedEvaluation, sourceFingerprint } from './evaluation-cont
 import { hasCompleteLocalModelPair } from './operational-evaluation.js';
 import { agreedProductNames, extractPriceClaims, samePresentation } from './price-claims.js';
 import { lookupCurrentPrice, productMatchesName } from './services/onelake-prices.js';
+import { queryForFlag } from './onelake-flag-queries.js';
 import { PRICE_FLAG, PRICE_POLICY_VERSION, PRICE_TOLERANCE_CENTS, priceCountries, priceCents,
   priceReasons, pendingPriceResult } from './price-policy.js';
 
@@ -25,7 +26,7 @@ export function enqueuePriceAfterEvaluation(state, job, conversation) {
   return true;
 }
 
-export async function evaluateCurrentPrices({ check, conversation, lookup = lookupCurrentPrice, now = () => new Date(), renew = async () => {} }) {
+export async function evaluateCurrentPrices({ check, conversation, lookup = lookupCurrentPrice, now = () => new Date(), renew = async () => {}, journal }) {
   const scope = priceCountries[conversation.country];
   const result = { ...check, checkedAt: now().toISOString(), source: 'catalogo_productos.precio_producto',
     reference: 'current', toleranceCents: PRICE_TOLERANCE_CENTS, unit: scope?.unit || null,
@@ -44,7 +45,10 @@ export async function evaluateCurrentPrices({ check, conversation, lookup = look
     if (claim.reason) continue;
     let response;
     try {
-      if (!cache.has(claim.productName)) cache.set(claim.productName, await lookup({ country: conversation.country, productName: claim.productName }));
+      if (!cache.has(claim.productName)) cache.set(claim.productName, await queryForFlag({ journal,
+        check: { ...check, messageId: claim.messageId }, integration: 'onelake-price', now,
+        scope: { country: conversation.country, unit: scope.unit, productName: claim.productName },
+        lookup: () => lookup({ country: conversation.country, productName: claim.productName }) }));
       response = cache.get(claim.productName);
     } catch {
       item.reason = 'error_de_consulta'; retry = true; continue;
@@ -128,7 +132,7 @@ export function startPriceWorker(store, { lookup, intervalMs = 5000, now = () =>
           || evaluation?.jobId !== check.jobId || !hasCompleteLocalModelPair(evaluation)) {
           await repository.finish(check, null); continue;
         }
-        const { result, retry } = await evaluateCurrentPrices({ check, conversation, lookup, now,
+        const { result, retry } = await evaluateCurrentPrices({ check, conversation, lookup, now, journal: store.oneLakeQueries,
           renew: async () => { if (repository.renew && !await repository.renew(check)) throw Object.assign(new Error('La reserva venció.'), { code: 'PRICE_LEASE_LOST' }); } });
         await repository.finish(check, result, retry && check.attempts < 3 ? new Date(now().getTime() + check.attempts * 30000) : null);
       } catch (error) {
