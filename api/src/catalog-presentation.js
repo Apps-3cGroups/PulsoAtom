@@ -2,6 +2,7 @@ import { supportsCodeVariable } from './code-evaluator.js';
 import { supportsAiVariable } from './evaluator.js';
 import { isFapIndicator, supportsFapIndicator, fapAvailabilityReason } from './fap-indicators.js';
 import { isPriceIndicator, supportsPriceIndicator, priceAvailabilityReason } from './price-policy.js';
+import { isSubstitutionIndicator, supportsSubstitutionIndicator, substitutionAvailabilityReason } from './substitution-policy.js';
 
 // Presentation is derived from the saved definition, never from today's catalog.
 export function classificationOf(variable) {
@@ -11,6 +12,11 @@ export function classificationOf(variable) {
 }
 
 export function catalogAvailability(variable) {
+  if (isSubstitutionIndicator(variable.id) && !variable.retired) {
+    const canActivate = supportsSubstitutionIndicator(variable);
+    return { status: canActivate ? 'available' : 'pending', canActivate, integration: 'onelake-substitution',
+      reason: canActivate ? substitutionAvailabilityReason : 'Conserva la fase 2, el tipo y el método implementados para este indicador de sustitución.' };
+  }
   if (isPriceIndicator(variable.id) && !variable.retired) {
     const canActivate = supportsPriceIndicator(variable);
     return { status: canActivate ? 'available' : 'pending', canActivate, integration: 'onelake-price',

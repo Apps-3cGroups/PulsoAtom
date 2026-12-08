@@ -949,3 +949,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .price-verification-case { margin-top: 16px; padding: 16px; border: 1px solid var(--border, #e5e7eb); border-radius: 12px; overflow-wrap: anywhere; }
 .price-verification-case .evidence-quote { margin: 12px 0 0; white-space: pre-wrap; }
 .price-verification-case details { margin-top: 8px; color: var(--text-secondary, #667085); }
+.substitution-verification-case { margin-top: 16px; padding: 16px; border: 1px solid var(--border, #e5e7eb); border-radius: 12px; overflow-wrap: anywhere; }
+.substitution-verification-case .evidence-quote { margin: 12px 0 0; white-space: pre-wrap; }
+.substitution-verification-case details { margin-top: 8px; color: var(--text-secondary, #667085); }

@@ -1,6 +1,7 @@
 import { sourceFingerprint } from './evaluation-context.js';
 import { isFapIndicator } from './fap-indicators.js';
 import { isPriceIndicator } from './price-policy.js';
+import { isSubstitutionIndicator } from './substitution-policy.js';
 
 export function evaluationMatchesPrompt(evaluation, task, job) {
   if (!job?.promptSnapshot) return true;
@@ -145,7 +146,7 @@ const publicError = error => error ? { code: /^[A-Z][A-Z0-9_]{0,79}$/.test(error
 const publicResult = result => result?.error ? { ...result, error: publicError(result.error) } : result;
 
 function modelReview(state, anchor, { profile, task, evaluation, provenance = 'operational' }, index) {
-  const refs = (anchor.catalogVersions || []).filter(ref => ref.active && !isFapIndicator(ref.id) && !isPriceIndicator(ref.id) && ['IA', 'IA + código'].includes(
+  const refs = (anchor.catalogVersions || []).filter(ref => ref.active && !isFapIndicator(ref.id) && !isPriceIndicator(ref.id) && !isSubstitutionIndicator(ref.id) && ['IA', 'IA + código'].includes(
     catalogVersion(state, ref.id, ref.version, index)?.snapshot?.method));
   const results = refs.flatMap(ref => evaluation?.results?.filter(r => r.variableId === ref.id) || []);
   const evaluatedCount = results.filter(r => r.status === 'evaluado' && !r.error).length;
@@ -153,7 +154,7 @@ function modelReview(state, anchor, { profile, task, evaluation, provenance = 'o
   const errorCount = results.filter(r => r.error).length;
   const status = ['pending', 'running', 'failed'].includes(task?.status) ? task.status
     : !evaluation ? 'pending' : task?.status === 'partial' || evaluation.partial || errorCount || results.length < refs.length ? 'partial' : 'completed';
-  return { profileId: profile.id, label: profile.label || evaluation?.profileLabel || profile.model || 'Modelo',
+  return { profileId: profile.id, evaluationId: evaluation?.id || null, label: profile.label || evaluation?.profileLabel || profile.model || 'Modelo',
     model: evaluation?.model || profile.model, provider: evaluation?.provider || profile.provider, status,
     evaluatedCount, totalVariables: refs.length, abstainedCount, errorCount,
     detectedCount: results.filter(r => r.status === 'evaluado' && r.value === 1 && !r.error && !r.codeRule
@@ -202,6 +203,7 @@ export function operationalEvaluation(state, anchor, index) {
     // Numeric metrics and categorical/list descriptors never enter binary voting.
     if (['Métrica', 'Descriptor'].includes(type)) return available.find(r => r.status === 'evaluado' && !r.error) || first;
     if (first.integration === 'fap') return { ...first, comparison: { codeOnly: true, label: 'Verificación en FA Procesos · sin votos de IA', cells: [] } };
+    if (first.integration === 'onelake-substitution') return { ...first, comparison: { codeOnly: true, label: 'Sustituto declarado en OneLake', cells: [] } };
     if (first.integration === 'onelake-price') return { ...first, comparison: { codeOnly: true, label: 'Comparación contra precio actual de OneLake', cells: [] } };
     if (['Código', 'Cálculo'].includes(first.method || definition?.method)) return { ...first, comparison: { codeOnly: true, label: 'Calculado por Pulso · sin votos de IA', cells: [] } };
     const cells = evaluations.map(({ profile, task, evaluation }) => {

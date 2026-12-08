@@ -12,6 +12,8 @@ import { supportsFapIndicator } from './fap-indicators.js';
 import { fapChecklistResult } from './fap-checklist.js';
 import { supportsPriceIndicator } from './price-policy.js';
 import { priceChecklistResult } from './price-review.js';
+import { supportsSubstitutionIndicator } from './substitution-policy.js';
+import { substitutionChecklistResult } from './substitution-review.js';
 import { normalizeSearchText } from './search-text.js';
 
 export const catalogFields = z.object({
@@ -63,7 +65,7 @@ export function evaluationCompletion(evaluation, variables, profileView = false)
   if (reviews.some(r => ['pending', 'running'].includes(r.status))) return 'review_pending';
   if (technicalError || reviews.some(r => ['partial', 'failed'].includes(r.status)) || (!reviews.length && evaluation.partial)) return 'partial';
   const requiresTwoModels = !profileView && variables.some(v => v.enabledInEvaluation && v.classification
-    && !['fap', 'onelake-price'].includes(v.result.integration) && ['IA', 'IA + código'].includes(v.method));
+    && !['fap', 'onelake-price', 'onelake-substitution'].includes(v.result.integration) && ['IA', 'IA + código'].includes(v.method));
   if (requiresTwoModels && !evaluation.dual) return 'review_pending';
   return 'evaluated';
 }
@@ -83,9 +85,11 @@ export function conversationView(state, conversation, context = viewContext(stat
     const definition = context.versions.get(`${ref.id}:${ref.version}`);
     if (!definition) throw new AppError(500, 'Falta una versión del checklist referenciada por la evaluación.', 'MISSING_CATALOG_VERSION');
     const price = !context.profileId && ref.active && supportsPriceIndicator(definition);
+    const substitution = !context.profileId && ref.active && supportsSubstitutionIndicator(definition);
     const fap = !context.profileId && ref.active && supportsFapIndicator(definition);
-    const external = price || fap;
-    const result = price ? priceChecklistResult({ variable: definition, conversation, evaluation, reviews: state.priceReviews })
+    const external = price || fap || substitution;
+    const result = substitution ? substitutionChecklistResult({ variable: definition, conversation, evaluation, reviews: state.substitutionReviews })
+      : price ? priceChecklistResult({ variable: definition, conversation, evaluation, reviews: state.priceReviews })
       : fap ? fapChecklistResult({ variable: definition, conversation, evaluation,
       checks: state.fapShortageReviews, mappings: state.advisorMappings })
       : resultMap.get(ref.id) || { variableId: ref.id, status: 'no_evaluado', value: null, evidence: [] };
