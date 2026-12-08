@@ -85,6 +85,35 @@ async function click(element) {
 }
 const highlighted = () => [...document.querySelectorAll('.message-row-highlighted')].map(element => element.dataset.messageId);
 
+for (const status of ['difference', 'matches', 'pending']) test(`horarios ${status}: evidencia visible en el flag y salto al mensaje sin consultar la fuente`, async () => {
+  const value = fixture(false), base = value.variables[0], pending = status === 'pending', different = status === 'difference';
+  base.id = 'asistente_dio_info_incorrecta'; base.name = 'Dio información incorrecta';
+  base.kind = different ? 'normal' : null; base.automaticFlagVisible = different;
+  base.classification = 'normal'; base.dualDetected = false; base.method = 'IA + código';
+  base.result = { integration: 'onelake-price', status: pending ? 'no_evaluado' : 'evaluado', value: pending ? null : different ? 1 : 0,
+    evidence: different ? [{ messageId: 'two', quote: value.messages[1].text }] : [], comparison: { codeOnly: true, cells: [] },
+    verification: { cases: [], businessHours: { reason: 'Horario general actual.', cases: [{ messageId: 'two', lineIndex: 0,
+      quote: value.messages[1].text, opening: '07:00', closing: '21:00', checkedAt: '2026-11-18T16:00:00Z', requestId: 'hours-reference',
+      status: pending ? 'no_evaluado' : 'evaluado', value: pending ? null : different ? 1 : 0,
+      reason: pending ? 'El horario requiere validación.' : different ? 'Diferencia confirmada.' : 'Horario coincide.',
+      branch: { country:'HN',code:'FA21',name:'Las Minitas',rawOpening:'07:00:00',rawClosing:pending ? '09:00:00' : '22:00:00' } }] },
+      consultations: [{ id:'hours-attempt',integration:'branch-hours',origin:'automatic',status:'completed',requestId:'hours-reference',
+        scope:{country:'HN',unit:'FA',branch:'Catálogo de sucursales del país'},startedAt:'2026-11-18T16:00:00Z',
+        response:{complete:true,truncated:false,count:1,items:[{code:'FA21',name:'Las Minitas',rawOpening:'07:00:00',rawClosing:'22:00:00',comparable:true}]} }] } };
+  await render(value);
+  if (different) await click(document.querySelector('[aria-label="Ver revisión de Dio información incorrecta"]'));
+  else {
+    await click([...document.querySelectorAll('button')].find(b=>b.textContent==='Checklist'));
+    await click([...document.querySelectorAll('.checklist-summary-row')].find(b=>b.textContent.includes('Dio información incorrecta')));
+  }
+  const section=document.querySelector('.ant-drawer [aria-label="Verificación de horarios de sucursales"]');
+  assert.ok(section); assert.match(section.textContent,/Las Minitas/); assert.match(section.textContent,/hours-reference/);
+  assert.match(section.textContent,pending ? /Pendiente de validación/ : different ? /Horario diferente/ : /Horario coincide/);
+  assert.match(document.querySelector('.ant-drawer').textContent,/Consultas de referencia/);
+  await click([...section.querySelectorAll('button')].find(b=>b.textContent==='Ver mensaje del horario'));
+  assert.deepEqual(highlighted(),['two']); assert.equal(scrolls.at(-1),'message-two');
+});
+
 for (const status of ['registrado', 'omision_confirmada', 'pendiente']) test(`el flag de la conversación muestra FAP ${status} sin consultas adicionales y enlaza el mensaje original`, async () => {
   const value = fixture(false), base = value.variables[0];
   base.id = 'faltante_agotado'; base.name = 'Producto agotado';

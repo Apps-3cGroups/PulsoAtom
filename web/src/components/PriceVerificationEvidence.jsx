@@ -1,15 +1,17 @@
 import { Alert, Button, Descriptions, Tag } from 'antd';
 import { formatPriceCents } from '../services/priceEvidence';
 import OneLakeConsultations from './OneLakeConsultations';
+import BusinessHoursVerificationEvidence from './BusinessHoursVerificationEvidence';
 
 export default function PriceVerificationEvidence({ verification, clock, onShowMessage }) {
   if (!verification) return <Alert showIcon type="info" message="Comparación contra precio actual de OneLake"
     description="La verificación se realiza automáticamente después de la evaluación general. El resultado aparecerá al actualizar la conversación." />;
-  return <section aria-label="Verificación del precio actual">
-    <Alert showIcon type="info" message="Comparación contra precio actual de OneLake"
+  const showPrices = !verification.businessHours || verification.cases?.length > 0;
+  return <section aria-label={verification.businessHours ? 'Verificación de precios y horarios' : 'Verificación del precio actual'}>
+    {showPrices && <Alert showIcon type="info" message="Comparación contra precio actual de OneLake"
       description={<>Se usa el precio disponible al consultar, que puede ser distinto del vigente cuando ocurrió la conversación.
-        {' '}Tolerancia: {formatPriceCents(verification.toleranceCents, verification.currency)}.</>} />
-    {verification.cases.map((item, index) => <div className="price-verification-case" key={`${item.messageId}:${index}`}>
+        {' '}Tolerancia: {formatPriceCents(verification.toleranceCents, verification.currency)}.</>} />}
+    {(verification.cases || []).map((item, index) => <div className="price-verification-case" key={`${item.messageId}:${index}`}>
       <div><b>{item.product?.name || item.productName || 'Producto sin identificar'}</b>{' '}
         <Tag color={item.status !== 'evaluado' ? 'default' : item.value ? 'orange' : 'green'}>
           {item.status !== 'evaluado' ? 'No evaluado' : item.value ? 'Diferencia detectada' : 'Dentro de tolerancia'}
@@ -27,6 +29,7 @@ export default function PriceVerificationEvidence({ verification, clock, onShowM
       <Button type="link" onClick={() => onShowMessage(item.messageId)}>Ver mensaje en la conversación</Button>
       {item.requestId && <details><summary>Referencia de consulta</summary><small>{item.requestId}</small></details>}
     </div>)}
+    <BusinessHoursVerificationEvidence verification={verification.businessHours} clock={clock} onShowMessage={onShowMessage} />
     <OneLakeConsultations consultations={verification.consultations} clock={clock} onShowMessage={onShowMessage} />
   </section>;
 }

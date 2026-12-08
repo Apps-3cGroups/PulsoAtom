@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PRICE_FLAG, PRICE_POLICY_VERSION, priceAvailabilityReason } from './price-policy.js';
+import { PRICE_FLAG, PRICE_POLICY_VERSION, priceOnlyAvailabilityReason } from './price-policy.js';
 
 export function migratePriceCatalog(state, now = new Date().toISOString()) {
   state.metadata ||= {};
@@ -13,7 +13,7 @@ export function migratePriceCatalog(state, now = new Date().toISOString()) {
   Object.assign(item, { active: true, retired: false, phase: 2, method: 'IA + código', type: 'Flag',
     definition: '1 si un precio explícito del asistente difiere de precio_producto actual de OneLake en más de 0.01 en moneda local, para el mismo producto y presentación.',
     condition: 'Usa productos identificados por ambos modelos y precios explícitos del mensaje. Compara importes redondeados a dos decimales. Precio cero, producto o presentación ambiguos quedan no evaluados. Referencia actual para todas las sucursales del país; sin promociones, impuestos ni horarios.',
-    availability: priceAvailabilityReason, pricePolicyVersion: PRICE_POLICY_VERSION,
+    availability: priceOnlyAvailabilityReason, pricePolicyVersion: PRICE_POLICY_VERSION,
     version: Math.max(item.version, ...state.catalogVersions.filter(v => v.itemId === item.id).map(v => v.version)) + 1 });
   save();
   state.catalogAudit.push({ id: randomUUID(), itemId: item.id, version: item.version, action: 'activar_precio_actual',

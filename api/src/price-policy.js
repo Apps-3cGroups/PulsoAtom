@@ -9,7 +9,8 @@ export const priceCountries = Object.freeze({
 });
 export const isPriceIndicator = id => id === PRICE_FLAG;
 export const supportsPriceIndicator = v => isPriceIndicator(v.id) && v.phase === 2 && v.type === 'Flag' && v.method === 'IA + código';
-export const priceAvailabilityReason = 'Comparación automática contra precio_producto actual de OneLake, al terminar la evaluación general. Tolerancia de 0.01 en moneda local; requiere producto y presentación identificados. No evalúa promociones, impuestos ni horarios.';
+export const priceOnlyAvailabilityReason = 'Comparación automática contra precio_producto actual de OneLake, al terminar la evaluación general. Tolerancia de 0.01 en moneda local; requiere producto y presentación identificados. No evalúa promociones, impuestos ni horarios.';
+export const priceAvailabilityReason = 'Verificación automática al terminar la evaluación general: precio_producto actual de OneLake (tolerancia de 0.01 en moneda local, mismo producto y presentación) y horario general actual de tblSucursales (país y sucursal identificados). Datos ambiguos quedan pendientes. Sin promociones, impuestos ni horarios especiales por día o feriado.';
 export const priceReasons = {
   pendiente: 'Pendiente de comparar los precios después de la evaluación general.',
   sin_precios: 'No se identificaron precios explícitos comparables en los mensajes del asistente.',
