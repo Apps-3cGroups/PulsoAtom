@@ -7,6 +7,7 @@ import { ArrowLeftOutlined, ArrowRightOutlined, CloseOutlined, FlagOutlined } fr
 import { classificationOf, flagLabel, noVisibleFlagsLabel, hasChangedEvaluation } from '../services/flags';
 import { filterMessageRows, groupFlagOptions } from '../services/messageFlags';
 import { EmptyState, FlagSymbol } from './common';
+import { conversationFapResult, fapStatusLabel } from '../services/fapVerification';
 
 const hasTime = value => !!value && Number.isFinite(Date.parse(value));
 const classificationOptions = [
@@ -26,7 +27,7 @@ function additionOptions(variables) {
   })).filter(group => group.options.length);
 }
 
-function MarkCard({ variable, messageCount, selected, onSelectFlag, onShowFlag }) {
+function MarkCard({ variable, messageCount, selected, onSelectFlag, onShowFlag, fapResult }) {
   const classification = classificationOf(variable);
   const source = variable.kind === 'refuted' ? 'Refutado por humano'
     : variable.kind === 'human' || variable.origin === 'human' ? 'Flag humano'
@@ -44,6 +45,7 @@ function MarkCard({ variable, messageCount, selected, onSelectFlag, onShowFlag }
         {variable.dualDetected && variable.kind !== 'refuted' && <small className="message-dual-badge" aria-label="Detectado por ambos modelos">2</small>}
       </span>
       <span className="message-flag-source">{flagLabel(classification)} · {source}</span>
+      {fapResult && <span className="message-flag-source">{fapStatusLabel(fapResult)}</span>}
       <span className="message-flag-message-count">{messageCount ? `${messageCount} ${messageCount === 1 ? 'mensaje vinculado' : 'mensajes vinculados'}` : 'Sin mensaje vinculable'}</span>
     </button>
     <Button className="message-flag-review" type="text" size="small" icon={<ArrowRightOutlined />} onClick={() => onShowFlag(variable.id)}
@@ -158,7 +160,8 @@ export default function ConversationTranscript({ conversation, index, eligibleFl
           : sidebarGroups.map(group => <section className={`message-flag-group message-flag-group-${group.classification}`} key={group.classification} aria-label={group.label}>
             <h4>{group.label}<span>{group.variables.length}</span></h4>
             {group.variables.map(variable => <MarkCard key={variable.id} variable={variable} messageCount={flagMessageIds.get(String(variable.id))?.length || 0}
-              selected={String(variable.id) === String(selectedFlagId)} onSelectFlag={onSelectFlag} onShowFlag={onShowFlag} />)}
+              selected={String(variable.id) === String(selectedFlagId)} onSelectFlag={onSelectFlag} onShowFlag={onShowFlag}
+              fapResult={conversationFapResult(conversation, variable)} />)}
           </section>)}
         {index.unlinkedVariables.length > 0 && <p className="message-flags-unlinked-note">{conversation.sourceChanged || conversation.evaluation?.sourceChanged
           ? 'Las marcas sin una cita verificable conservan su revisión, pero no se vinculan a los mensajes actuales.'

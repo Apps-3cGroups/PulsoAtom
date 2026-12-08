@@ -85,6 +85,32 @@ async function click(element) {
 }
 const highlighted = () => [...document.querySelectorAll('.message-row-highlighted')].map(element => element.dataset.messageId);
 
+for (const status of ['registrado', 'omision_confirmada', 'pendiente']) test(`el flag de la conversación muestra FAP ${status} sin consultas adicionales y enlaza el mensaje original`, async () => {
+  const value = fixture(false), base = value.variables[0];
+  base.id = 'faltante_agotado'; base.name = 'Producto agotado';
+  const registered = status === 'registrado', pending = status === 'pendiente';
+  value.variables.push({ ...base, id: 'asistente_no_registro_faltante_agotado', name: 'No registró el faltante',
+    kind: null, effective: false, dualDetected: false, result: { integration: 'fap',
+      status: pending ? 'no_evaluado' : 'evaluado', value: pending ? null : registered ? 0 : 1,
+      reason: pending ? 'Falta identificar el producto.' : 'Consulta guardada.', evidence: [],
+      verification: { cases: [{ id: 'synthetic-case', status, origin: 'automatic', policyVersion: 2,
+        messageId: 'two', quote: value.messages[1].text, reportedAt: value.messages[1].timestamp,
+        productName: 'Producto sintético', checkedAt: '2026-11-18T16:00:00Z', requestId: 'synthetic-query',
+        ...(registered ? { recordId: 'synthetic-record', branch: 'FA01', faUsername: 'TEST.USER', enteredAt: '2026-11-18T15:30:00Z' } : {}) }] } } });
+  fapRequest = () => { assert.fail('Abrir la evidencia no debe consultar OneLake ni guardar una decisión.'); };
+  await render(value);
+  await click(document.querySelector('[aria-label="Ver revisión de Producto agotado"]'));
+  const section = document.querySelector('.ant-drawer [aria-label="Registro del faltante de esta conversación"]');
+  assert.ok(section);
+  assert.match(section.textContent, registered ? /Sí registrado en FA Procesos/ : pending ? /Pendiente de verificar/ : /Sin registro al consultar/);
+  assert.match(section.textContent, /synthetic-query/);
+  assert.equal(section.textContent.includes('synthetic-record'), registered);
+  assert.equal(section.textContent.includes('FA01'), registered);
+  await click([...section.querySelectorAll('button')].find(button => button.textContent === 'Ver mensaje que originó la verificación'));
+  assert.deepEqual(highlighted(), ['two']);
+  assert.equal(scrolls.at(-1), 'message-two');
+});
+
 for (const historical of [false, true]) test(`${historical ? 'historical verified' : 'current'} flag selection scrolls and stays highlighted until another selection or explicit clearing`, async () => {
   await render(fixture(historical));
   const first = document.querySelector('[aria-label="Resaltar mensajes de Primer flag"]');

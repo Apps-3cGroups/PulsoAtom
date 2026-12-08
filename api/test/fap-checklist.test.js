@@ -51,7 +51,23 @@ test('a complete registered case returns zero, with the external query reference
   Object.assign(row, { status: 'registrado', recordId: 'record-1', enteredAt: '2026-11-28T12:00:00.000Z', report: { branch: 'FA01' } });
   assert.equal(result().result.value, 0);
   assert.deepEqual(result().result.verification.requestIds, ['query-test']);
+  const [evidence] = result().result.verification.cases;
+  assert.equal(evidence.status, 'registrado');
+  assert.equal(evidence.recordId, 'record-1');
+  assert.equal(evidence.branch, 'FA01');
+  assert.equal(evidence.messageId, '321');
+  assert.equal(evidence.quote, 'El producto de prueba está agotado.');
   assert.equal(result().kind, null);
+});
+
+test('conversation evidence never presents a stale registered record as confirmed', () => {
+  const { row, result, state } = fixture();
+  Object.assign(row, { status: 'registrado', recordId: 'stale-record', enteredAt: '2026-11-28T12:00:00.000Z', report: { branch: 'FA01' } });
+  state.advisorMappings[0].version++;
+  const [evidence] = result().result.verification.cases;
+  assert.equal(evidence.status, 'pendiente');
+  assert.equal(evidence.recordId, undefined);
+  assert.match(evidence.reason, /cambió o está incompleto/);
 });
 
 test('open windows, missing coverage, truncated or unsuccessful queries never produce an omission or an invented zero', () => {
@@ -89,6 +105,7 @@ test('an incomplete set of products cannot become a verified zero', () => {
   state.fapShortageReviews.push({ ...structuredClone(row), id: 'second-product', scope: { ...row.scope, regionalProductCode: '00999' },
     status: 'pendiente', reason: 'cobertura_de_bi_sin_confirmar' });
   assert.equal(result().result.value, null);
+  assert.deepEqual(result().result.verification.cases.map(item => item.status), ['registrado', 'pendiente']);
 });
 
 test('catalog inactivation applies to future snapshots without erasing already enabled historical work', () => {

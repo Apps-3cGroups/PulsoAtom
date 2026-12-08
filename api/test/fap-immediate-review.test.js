@@ -82,6 +82,29 @@ for (const [country, unit] of Object.entries({ HN: 'FA', PA: 'FP', GT: 'FG', SV:
     assert.equal(f.result().result.value, 1);
     assert.match(f.result().result.reason, /al consultar/);
     assert.equal(f.result().effective, true);
+    // A real execution starts with this conversation's queued check; the only
+    // substitute in this test is the external response, never a saved verdict.
+    await runAutomaticFapCheck({ check, units: fapCountryUnits({}), now,
+      reader: { async read() { return { conversations: [f.c] }; }, async readFapPilotEvents() {
+        return [{ country, documentId: f.c.sourceDocumentId, messageId: check.messageId, reportedAt: check.reportedAt, atomAdvisorId: '9' }];
+      } }, advisorMappings: { async list() { return f.state.advisorMappings; } },
+      repository: { async save(rows) { f.state.fapShortageReviews = rows; } },
+      lookup: async ({ input }) => {
+        assert.equal(input.unit, unit);
+        assert.equal(input.productName, check.productName);
+        return { requestId: 'query-registered', complete: true, truncated: false,
+          from: input.reportedAt, through: input.checkedAt, matches: [{ recordId: 'synthetic-record',
+            product: check.productName, branch: `${unit}01`, regionalProductCode: 'synthetic-product',
+            enteredAt: '2026-11-27T12:30:00Z' }] };
+      } });
+    const registered = f.result();
+    assert.equal(registered.result.value, 0);
+    assert.equal(registered.effective, false);
+    assert.equal(f.view().variables.find(v => v.id === 'faltante_agotado').effective, true);
+    assert.equal(registered.result.verification.cases[0].status, 'registrado');
+    assert.equal(registered.result.verification.cases[0].recordId, 'synthetic-record');
+    assert.equal(registered.result.verification.cases[0].messageId, check.messageId);
+    assert.equal(registered.result.verification.cases[0].requestId, 'query-registered');
     f.state.advisorMappings[0].version++;
     assert.equal(f.result().result.value, null);
   });
