@@ -18,6 +18,8 @@ import { GEMMA_OUTPUT_SCHEMA_VERSION } from './services/gemmaSchema.js';
 import { enqueueFapAfterEvaluation } from './fap-automatic-review.js';
 import { enqueuePriceAfterEvaluation } from './price-review.js';
 import { PRICE_POLICY_VERSION } from './price-policy.js';
+import { enqueueSubstitutionsAfterEvaluation } from './substitution-review.js';
+import { SUBSTITUTION_POLICY_VERSION } from './substitution-policy.js';
 
 const retryable = error => ['AI_UNAVAILABLE', 'AI_TRANSIENT', 'INVALID_AI_RESULT', 'AI_INCOMPLETE', 'DATABASE_TRANSIENT'].includes(error.code);
 const running = new Map();
@@ -210,6 +212,7 @@ export async function startEvaluationBatch(store, evaluator, options = {}) {
   const job = { id: randomUUID(), purpose, status: options.automation ? 'queued' : 'running',
     fapChecklistVersion: 2,
     pricePolicyVersion: PRICE_POLICY_VERSION,
+    substitutionPolicyVersion: SUBSTITUTION_POLICY_VERSION,
     ...(options.automation ? { automation: structuredClone(options.automation), dailyActivity: { date: options.automation.activityDate, timezone: options.automation.configuration.timezone }, conversationCountries: Object.fromEntries(candidates.map(c => [c.id, c.country])) } : {}),
     runtimeConfiguration: runtime, promptSnapshot: freezePrompts(registry, [...profiles, fallback].filter(Boolean), runtime, options.automation?.configurationVersion || state.settings.version),
     modelConcurrency: state.settings.automation?.concurrency || null, scope: options.automation || options.scheduleDate ? 'daily' : options.conversationIds ? 'recheck' : pendingOnly ? 'pending' : 'period',
@@ -508,10 +511,12 @@ export async function processTask(store, registry, job, task, conversation, cata
     Object.assign(current, { status: partial ? 'partial' : 'completed', evaluationId: evaluation.id, error: failure ? safeError(failure) : null });
     const fap = !partial && store.supportsAutomaticFap && enqueueFapAfterEvaluation(state, job, source);
     const price = !partial && store.supportsAutomaticPrices && enqueuePriceAfterEvaluation(state, job, source);
-    return { fap, price };
+    const substitution = !partial && store.supportsAutomaticSubstitutions && enqueueSubstitutionsAfterEvaluation(state, job, source);
+    return { fap, price, substitution };
   });
   if (queuedChecks?.fap) store.wakeAutomaticFap?.();
   if (queuedChecks?.price) store.wakeAutomaticPrices?.();
+  if (queuedChecks?.substitution) store.wakeAutomaticSubstitutions?.();
 }
 export async function resumeEvaluationBatch(store, evaluator, jobId, { conversationIds, unfinishedOnly = false } = {}) {
   const storedState = await store.read();
