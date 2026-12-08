@@ -69,7 +69,7 @@ export function enqueueFapAfterEvaluation(state, job, conversation) {
 }
 
 export async function runAutomaticFapCheck({ check, reader, advisorMappings, repository, units = fapCountryUnits(),
-  now = new Date(), lookup }) {
+  now = new Date(), lookup, journal }) {
   const { conversations } = await reader.read({ fresh: true, conversationIds: [check.conversationId] });
   const conversation = conversations.find(item => item.id === check.conversationId);
   if (!conversation || conversation.sourceDocumentId !== check.documentId
@@ -85,7 +85,7 @@ export async function runAutomaticFapCheck({ check, reader, advisorMappings, rep
   const ambiguous = mapping && allMappings.some(row => row.active && row.country !== conversation.country
     && units[row.country] === units[conversation.country] && alias(row.faUsername) === alias(mapping.faUsername));
   return verifyImmediateFap({ check, mapping, repository, country: conversation.country,
-    unit: units[conversation.country], now, lookup, ambiguous });
+    unit: units[conversation.country], now, lookup, ambiguous, journal });
 }
 
 export async function recoverAutomaticFap(store, now = new Date()) {
@@ -122,7 +122,7 @@ export function startFapAutomaticWorker(store, units = fapCountryUnits()) {
       let retry;
       try {
         retry = await runAutomaticFapCheck({ check, reader: store.reader, advisorMappings: store.advisorMappings,
-          repository, units });
+          repository, units, journal: store.oneLakeQueries });
       } catch (error) {
         console.error('Error en la consulta automática de faltantes:', error.code || error.name);
         await repository.finishAutomatic(check, new Date(Date.now() + Math.min(check.attempts, 10) * 30_000));

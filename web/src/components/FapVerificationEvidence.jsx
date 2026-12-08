@@ -1,5 +1,6 @@
 import { Alert, Button, Descriptions, Tag } from 'antd';
 import { fapStatusLabel } from '../services/fapVerification';
+import OneLakeConsultations from './OneLakeConsultations';
 
 export default function FapVerificationEvidence({ result, clock, onShowMessage, onValidate }) {
   if (!result) return null;
@@ -27,6 +28,7 @@ export default function FapVerificationEvidence({ result, clock, onShowMessage, 
       <Button type="link" onClick={() => onShowMessage(item.messageId)}>Ver mensaje que originó la verificación</Button>
       {item.requestId && <details><summary>Referencia de consulta</summary><small>{item.requestId}</small></details>}
     </div>)}
+    <OneLakeConsultations consultations={result.verification?.consultations} clock={clock} onShowMessage={onShowMessage} />
     {onValidate && <Button onClick={onValidate}>Revisar verificación de este faltante</Button>}
   </section>;
 }

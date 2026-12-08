@@ -70,7 +70,7 @@ async function queryShortages({ mapping, filters, matchesScope, operation, env, 
       max_rows: maxRows,
     },
   });
-  const invalid = () => new AppError(502, 'OneLake devolvió una estructura inesperada para los faltantes.', 'INVALID_FAP_RESPONSE');
+  const invalid = () => Object.assign(new AppError(502, 'OneLake devolvió una estructura inesperada para los faltantes.', 'INVALID_FAP_RESPONSE'), { requestId });
   if (!response || typeof response.truncated !== 'boolean' || !Array.isArray(response.columns)
     || fields.some(field => !response.columns.includes(field)) || !Array.isArray(response.rows)
     || response.rows.length > maxRows || response.row_count !== response.rows.length) throw invalid();
@@ -120,7 +120,7 @@ export async function findAdvisorFapImmediate({ mapping, input, env = process.en
     return [{ ...item, score, id: createHash('sha256').update(JSON.stringify([item.unit, item.branch,
       item.recordId, item.enteredAt, item.regionalProductCode, item.product])).digest('hex') }];
   }).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
-  return { requestId: result.requestId, truncated: result.truncated, complete, matches,
+  return { requestId: result.requestId, truncated: result.truncated, complete, matches, scannedCount: result.items.length,
     from: new Date(start).toISOString(), through: new Date(end).toISOString() };
 }
 

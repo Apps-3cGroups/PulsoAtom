@@ -1,4 +1,5 @@
 import { Alert, Button, Descriptions, Tag } from 'antd';
+import OneLakeConsultations from './OneLakeConsultations';
 
 export default function SubstitutionVerificationEvidence({ verification, clock, onShowMessage }) {
   return <section aria-label="Verificación de sustitutos declarados">
@@ -24,5 +25,6 @@ export default function SubstitutionVerificationEvidence({ verification, clock, 
       </div>)}
       {item.requestId && <details><summary>Referencia de consulta</summary><small>{item.requestId}</small></details>}
     </div>)}
+    <OneLakeConsultations consultations={verification?.consultations} clock={clock} onShowMessage={onShowMessage} />
   </section>;
 }

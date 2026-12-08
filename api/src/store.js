@@ -17,6 +17,7 @@ import { PriceVerificationStore } from './price-verification-store.js';
 import { isSubstitutionIndicator } from './substitution-policy.js';
 import { SubstitutionVerificationStore } from './substitution-verification-store.js';
 import { localMidnight, nextDate } from './overview-query.js';
+import { OneLakeFlagQueryStore } from './onelake-flag-queries.js';
 
 export class DemoStore {
   constructor(filename) { this.filename = filename; this.queue = Promise.resolve(); }
@@ -124,6 +125,7 @@ export class MysqlStore {
     this.fapShortagePilot = new FapShortagePilotStore(this.pool);
     this.priceVerifications = new PriceVerificationStore(this.pool);
     this.substitutionVerifications = new SubstitutionVerificationStore(this.pool);
+    this.oneLakeQueries = new OneLakeFlagQueryStore(this.pool);
   }
   async readSettings() {
     const [rows] = await this.pool.execute("SELECT payload FROM portal_settings WHERE id = 'settings'");
@@ -484,6 +486,7 @@ export class MysqlStore {
 
 export class AtomHistoryStore {
   constructor(base, reader) { this.base = base; this.reader = reader; }
+  get oneLakeQueries() { return this.base.oneLakeQueries; }
   get advisorMappings() { return this.base.advisorMappings; }
   get fapShortagePilot() { return this.base.fapShortagePilot; }
   get supportsAutomaticFap() { return !!this.fapShortagePilot; }

@@ -14,6 +14,7 @@ import { supportsPriceIndicator } from './price-policy.js';
 import { priceChecklistResult } from './price-review.js';
 import { supportsSubstitutionIndicator } from './substitution-policy.js';
 import { substitutionChecklistResult } from './substitution-review.js';
+import { flagQueryEvidence } from './onelake-flag-queries.js';
 import { normalizeSearchText } from './search-text.js';
 
 export const catalogFields = z.object({
@@ -93,6 +94,10 @@ export function conversationView(state, conversation, context = viewContext(stat
       : fap ? fapChecklistResult({ variable: definition, conversation, evaluation,
       checks: state.fapShortageReviews, mappings: state.advisorMappings })
       : resultMap.get(ref.id) || { variableId: ref.id, status: 'no_evaluado', value: null, evidence: [] };
+    if (detail && external) {
+      const consultations = flagQueryEvidence(state.oneLakeQueries, { variable: definition, conversation, evaluation });
+      if (consultations.length) result.verification = { cases: [], ...result.verification, consultations };
+    }
     const classification = classificationOf(definition);
     const consensus = operationalConsensus(evaluation, ref.id);
     const detected = result.status === 'evaluado' && result.value === 1 && !result.error;

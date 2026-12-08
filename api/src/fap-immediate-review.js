@@ -5,10 +5,11 @@ import { fapPilotWindow } from './fap-shortage-pilot.js';
 import { findAdvisorFapImmediate, fapReportTime } from './services/advisor-fap-shortages.js';
 import { normalizeFapProductName, hasIdentifiedFapProductName } from './services/fap-product-name.js';
 import { AppError } from './errors.js';
+import { queryForFlag } from './onelake-flag-queries.js';
 
 export async function verifyImmediateFap({ check, mapping, unit, repository, country,
   now = new Date(), origin = 'automatic', regionalProductCode, branch, selectedMatchId, adminId,
-  lookup = findAdvisorFapImmediate, ambiguous = false }) {
+  lookup = findAdvisorFapImmediate, ambiguous = false, journal }) {
   const checkedAt = now.toISOString();
   const outcome = { id: digest([check.candidateId || check.id, origin, FAP_POLICY_VERSION,
     origin === 'automatic' ? null : regionalProductCode || normalizeFapProductName(check.productName)]),
@@ -31,8 +32,10 @@ export async function verifyImmediateFap({ check, mapping, unit, repository, cou
   if (origin === 'automatic' && !check.agreed) return pending('deteccion_sin_consenso');
   let result;
   try {
-    result = await lookup({ mapping, input: { reportedAt: check.reportedAt, checkedAt, unit,
-      ...(branch ? { branch } : {}), ...(regionalProductCode ? { regionalProductCode } : { productName: check.productName }) } });
+    const input = { reportedAt: check.reportedAt, checkedAt, unit,
+      ...(branch ? { branch } : {}), ...(regionalProductCode ? { regionalProductCode } : { productName: check.productName }) };
+    result = await queryForFlag({ journal, check, integration: 'fap', origin,
+      scope: { ...input, country, faUsername: mapping.faUsername }, lookup: () => lookup({ mapping, input }) });
   } catch (error) {
     outcome.errorCode = /^[A-Z][A-Z0-9_]{1,79}$/.test(error?.code || '') ? error.code : 'ONELAKE_QUERY_FAILED';
     return pending('error_de_consulta', true);

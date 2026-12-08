@@ -1,5 +1,6 @@
 import { Alert, Button, Descriptions, Tag } from 'antd';
 import { formatPriceCents } from '../services/priceEvidence';
+import OneLakeConsultations from './OneLakeConsultations';
 
 export default function PriceVerificationEvidence({ verification, clock, onShowMessage }) {
   if (!verification) return <Alert showIcon type="info" message="Comparación contra precio actual de OneLake"
@@ -26,5 +27,6 @@ export default function PriceVerificationEvidence({ verification, clock, onShowM
       <Button type="link" onClick={() => onShowMessage(item.messageId)}>Ver mensaje en la conversación</Button>
       {item.requestId && <details><summary>Referencia de consulta</summary><small>{item.requestId}</small></details>}
     </div>)}
+    <OneLakeConsultations consultations={verification.consultations} clock={clock} onShowMessage={onShowMessage} />
   </section>;
 }
