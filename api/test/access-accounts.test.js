@@ -84,6 +84,42 @@ test('alta automática concede Somos cuando existe y rechaza identidades inactiv
   await write(request.agent(f.app), 'post', '/auth/login', { email: 'somos@example.test', password }).expect(200);
 });
 
+test('un nombre verificado permanece en Accesos y sesión tras ingresar con Somos, sin cambiar identidad ni permisos', async () => {
+  const f = await fixture({ external: true });
+  const id = 'somos3c-person:42';
+  await f.store.transaction(state => {
+    const user = state.users.find(user => user.id === id);
+    user.role = 'supervisor';
+    user.displayNameOverride = 'Nombre verificado';
+    user.accessHistory = [{ action: 'display_name_corrected', actorId: 'admin' }];
+  });
+  const client = request.agent(f.app);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    f.person.name = `Nombre de origen ${attempt}`;
+    const login = await write(client, 'post', '/auth/login', { email: 'somos@example.test', password }).expect(200);
+    assert.equal(login.body.user.name, 'Nombre verificado');
+    const me = (await client.get(root + '/auth/me').expect(200)).body.user;
+    assert.equal(me.name, 'Nombre verificado');
+    assert.equal(me.id, id);
+    assert.equal(me.role, 'supervisor');
+    const listed = (await f.admin.get(root + '/access/users').expect(200)).body.items.find(user => user.id === id);
+    assert.equal(listed.name, 'Nombre verificado');
+    assert.equal(listed.email, 'somos@example.test');
+    assert.equal(listed.provider, 'somos');
+    assert.equal(listed.active, true);
+    const saved = f.state.users.find(user => user.id === id);
+    assert.equal(saved.externalId, 42);
+    assert.equal(saved.passwordHash, undefined);
+    assert.equal(saved.name, f.person.name, 'conserva la sincronización del dato original');
+    assert.equal(saved.accessHistory.length, 1);
+  }
+  await client.get(root + '/access/users').expect(403);
+  await write(client, 'post', '/auth/login', { email: 'somos@example.test', password: 'incorrecta' }).expect(401);
+  f.person.active = false;
+  await client.get(root + '/auth/me').expect(401);
+  await write(client, 'post', '/auth/login', { email: 'somos@example.test', password }).expect(403);
+});
+
 test('inactivar revoca sesiones y enlaces; reactivar no revive la sesión anterior', async () => {
   const f = await fixture();
   const result = await write(f.admin, 'post', '/access/users', { name: 'Usuario QA', email: 'qa@example.test', role: 'supervisor' }).expect(201);
