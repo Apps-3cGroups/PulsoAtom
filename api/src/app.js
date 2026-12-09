@@ -1,3 +1,4 @@
+import { mountAccessAccounts, readAccountByEmail, normalizeEmail } from './access-accounts.js';
 import { mountAutomationRoutes } from './automation-routes.js';
 import { mountAdvisorMappingRoutes } from './advisor-mapping-routes.js';
 import { mountFapConversationRoutes } from './fap-conversation-routes.js';
@@ -28,8 +29,7 @@ import { appearanceSettings, appearanceUpdateSchema, updateAppearance } from './
 import { activeFiguresSchema, activeConversations, activePriorityOrder } from './active-presentation.js';
 
 const cookieName = 'pulso_session';
-const loginSchema = z.object({ email: z.string().trim().email().max(254), password: z.string().min(1).max(200) }).strict();
-const externalLoginSchema = z.object({ username: z.string().trim().min(1).max(254), password: z.string().min(1).max(200) }).strict();
+const loginSchema = z.object({ email: z.string().trim().email().max(254).optional(), username: z.string().trim().min(1).max(254).optional(), password: z.string().min(1).max(200) }).strict().refine(value => !!value.email !== !!value.username, 'Indica tu correo.');
 const grantSchema = z.object({ externalId: z.number().int().positive(), role: z.enum(['admin', 'supervisor']) }).strict();
 const settingsSchema = z.object({ dailyEnabled: z.boolean(), dailyTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), timezone: z.string().max(100).refine(value => { try { new Intl.DateTimeFormat('es', { timeZone: value }); return true; } catch { return false; } }, 'Zona horaria inválida'), expectedVersion: z.number().int().positive() }).strict();
 const evaluationRequestSchema = z.object({ scope: z.enum(['new', 'period']), from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), max: z.number().int().min(1).max(100).default(20), reviewMode: z.enum(['configured', 'local-dual']).default('configured'), idempotencyKey: z.string().uuid().optional() }).strict().refine(v => v.scope !== 'period' || (v.from && v.to && v.from <= v.to), 'Selecciona un período válido.');
@@ -92,9 +92,11 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   });
   app.get(`${prefix}/meta`, async (_req, res) => {
     const { fontScale } = appearanceSettings(await readSettings());
-    res.json({ name: 'Pulso', mode: config.demo ? 'demo' : 'real', authMode: identity?.mode === 'person-email' ? 'somos3c-email' : identity ? 'somos3c' : 'local', timezone: config.timezone, version: '0.1.0', appearance: { fontScale } });
+    res.json({ name: 'Pulso', mode: config.demo ? 'demo' : 'real', authMode: 'unified', timezone: config.timezone, version: '0.1.0', appearance: { fontScale } });
   });
   app.use(prefix, async (req, _res, next) => {
+    // Public credential flows must work even with an old Somos cookie and an unavailable identity source.
+    if (['/auth/login', '/auth/password/request', '/auth/password/complete'].includes(req.path)) return next();
     const token = req.cookies[cookieName];
     if (typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token)) {
       const state = store.readAuthentication ? await store.readAuthentication(tokenHash(token)) : await store.read();
@@ -115,12 +117,14 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   async function signIn(req, res, user) {
     const token = newToken();
     await authenticationTransaction(state => {
+      const current = state.users.find(item => item.id === user.id && item.active);
+      if (!current || (!current.externalId && current.passwordHash !== user.passwordHash)) throw new AppError(401, 'El acceso cambió. Inicia sesión nuevamente.', 'INVALID_CREDENTIALS');
       state.sessions = state.sessions.filter(s => Date.parse(s.expiresAt) > Date.now() && s.id !== req.sessionId);
       state.sessions.push({ id: tokenHash(token), userId: user.id, expiresAt: new Date(Date.now() + cookieOptions.maxAge).toISOString() });
     });
     res.cookie(cookieName, token, cookieOptions).json({ user: publicUser(user), mode: config.demo ? 'demo' : 'real' });
   }
-  const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: { code: 'RATE_LIMIT', message: 'Demasiados intentos. Intenta de nuevo en unos minutos.' } } });
+  const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, skipSuccessfulRequests: true, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: { code: 'RATE_LIMIT', message: 'Demasiados intentos. Intenta de nuevo en unos minutos.' } } });
   app.post(`${prefix}/auth/demo`, loginLimiter, async (req, res) => {
     if (!config.demo) throw new AppError(404, 'La demostración está deshabilitada.');
     const { role } = z.object({ role: z.enum(['admin', 'supervisor']) }).strict().parse(req.body);
@@ -131,9 +135,21 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   });
   app.post(`${prefix}/auth/login`, loginLimiter, async (req, res) => {
     if (config.demo) throw new AppError(409, 'Usa uno de los accesos de demostración.');
+    const input = loginSchema.parse(req.body);
+    const identifier = normalizeEmail(input.email || input.username);
+    const candidate = await readAccountByEmail(store, identifier);
+    if (candidate && !candidate.externalId) {
+      if (!verifyPassword(input.password, candidate.active ? candidate.passwordHash : null)) throw new AppError(401, 'Correo o contraseña incorrectos.', 'INVALID_CREDENTIALS');
+      // Recheck under the auth lock, in case the password or access changed while hashing.
+      const user = await authenticationTransaction(state => {
+        const current = state.users.find(user => user.id === candidate.id && user.active && !user.externalId && user.passwordHash === candidate.passwordHash);
+        if (!current) throw new AppError(401, 'Correo o contraseña incorrectos.', 'INVALID_CREDENTIALS');
+        return current;
+      });
+      return signIn(req, res, user);
+    }
     if (identity) {
-      const input = externalLoginSchema.parse(req.body);
-      const source = await identity.lookup(input.username, { credentials: true });
+      const source = await identity.lookup(identifier, { credentials: true });
       if (!source || !matchesSomos3cPassword(source.passwordHash, input.password)) throw new AppError(401, 'Usuario o contraseña incorrectos.', 'INVALID_CREDENTIALS');
       if (!source.active || source.blocked) throw new AppError(403, 'La cuenta de origen está inactiva o bloqueada.', 'SOURCE_ACCOUNT_BLOCKED');
       if (source.changeRequired) throw new AppError(403, 'Debes actualizar tu contraseña en el portal de origen antes de entrar a Pulso.', 'PASSWORD_CHANGE_REQUIRED');
@@ -146,23 +162,24 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
           current = { id, externalId: source.id, externalGrant: false, email: `${id.replace(':', '-')}@pulso.local`, name: source.name, role: 'admin', active: true, createdAt: new Date().toISOString() };
           state.users.push(current);
         }
+        if (state.users.some(user => !user.externalId && normalizeEmail(user.email) === identifier)) throw new AppError(409, 'Este correo tiene un acceso distinto. Contacta al administrador.', 'AMBIGUOUS_IDENTITY');
+        current.sourceAdministrator = sourceAdmin;
+        current.loginEmail = identifier;
         current.name = source.name;
         if (sourceAdmin) current.active = true;
         return { ...current, role: sourceAdmin ? 'admin' : current.role };
       });
       return signIn(req, res, user);
     }
-    const input = loginSchema.parse(req.body);
-    const candidate = store.readUserByEmail ? await store.readUserByEmail(input.email) : (await store.read()).users.find(u => u.email.toLowerCase() === input.email.toLowerCase());
-    const user = candidate?.active ? candidate : null;
-    if (!verifyPassword(input.password, user?.passwordHash)) throw new AppError(401, 'Correo o contraseña incorrectos.', 'INVALID_CREDENTIALS');
-    await signIn(req, res, user);
+    verifyPassword(input.password, null);
+    throw new AppError(401, 'Correo o contraseña incorrectos.', 'INVALID_CREDENTIALS');
   });
   app.get(`${prefix}/auth/me`, requireUser, (req, res) => res.json({ user: req.user, mode: config.demo ? 'demo' : 'real' }));
   app.post(`${prefix}/auth/logout`, async (req, res) => {
     if (req.sessionId) await authenticationTransaction(state => { state.sessions = state.sessions.filter(s => s.id !== req.sessionId); return null; });
     res.clearCookie(cookieName, { path: basePath, httpOnly: true, sameSite: 'strict', secure: config.secureCookie }).status(204).end();
   });
+  mountAccessAccounts(app, prefix, { store, config, identity, transaction: authenticationTransaction, externalUserId, mail: tdServices.mail });
   app.use(prefix, requireUser);
   mountBusinessHoursRoutes(app, prefix, { service: modelServices.businessHours, config });
   mountModelRoutes(app, prefix, { store, registry, config, requireAdmin, readHistory, reviewHistory, ...modelServices });

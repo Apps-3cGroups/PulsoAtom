@@ -58,14 +58,16 @@ async function render(path, { restored = false, fail = false } = {}) {
   sessionUser = restored ? user : null; rejectLogin = fail; requests = [];
   globalThis.fetch = async (url, options = {}) => {
     const path = new URL(url, window.location.origin).pathname;
-    requests.push({ path, method: options.method });
+    requests.push({ path, method: options.method, body: options.body ? JSON.parse(options.body) : undefined });
     let status = 200, data;
     if (path.endsWith('/meta')) data = { mode: 'real', authMode: 'somos3c-email', appearance: { fontScale: 1 } };
     else if (path.endsWith('/auth/me')) { status = sessionUser ? 200 : 401; data = { user: sessionUser }; }
     else if (path.endsWith('/auth/login')) {
       status = rejectLogin ? 401 : 200;
       data = rejectLogin ? { error: { message: 'Credenciales inválidas' } } : { user };
-    } else if (path.endsWith('/bootstrap')) data = { mode: 'real', timezone: 'America/Tegucigalpa', countries: [], catalog: [] };
+    } else if (path.endsWith('/auth/password/complete')) data = { message: 'Contraseña guardada.' };
+    else if (path.endsWith('/auth/password/request')) data = { message: 'Si tienes una cuenta, recibirás un enlace.' };
+    else if (path.endsWith('/bootstrap')) data = { mode: 'real', timezone: 'America/Tegucigalpa', countries: [], catalog: [] };
     else throw new Error(`Unexpected request: ${path}`);
     return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
   };
@@ -112,4 +114,33 @@ test('restoring an authenticated session preserves its deep link and filters', a
   await render('/pulsoAtom/conversacion/123?returnTo=%2Fhistorico#mensaje', { restored: true });
   assert.equal(document.querySelector('[data-testid="destination"]')?.textContent, '/conversacion/123?returnTo=%2Fhistorico#mensaje');
   assert.equal(requests.filter(r => r.path.endsWith('/auth/login')).length, 0);
+});
+
+
+test('ingreso único usa correo y no muestra selector de proveedor', async () => {
+  await render('/pulsoAtom/');
+  assert.match(document.querySelector('form').textContent, /Correo electrónico/);
+  assert.doesNotMatch(document.querySelector('form').textContent, /Somos/);
+  assert.equal(document.querySelector('form select'), null);
+  await signIn();
+  assert.deepEqual(requests.find(r => r.path.endsWith('/auth/login')).body, { email: 'qa@example.test', password: 'synthetic-password' });
+});
+
+test('activar contraseña funciona sin sesión y el token solo viaja en POST', async () => {
+  await render('/pulsoAtom/activar-clave#token=synthetic-token');
+  assert.equal(requests.some(r => r.path.endsWith('/auth/me')), false);
+  assert.match(document.querySelector('#test').textContent, /Define tu contraseña/);
+  for (const input of document.querySelectorAll('input[type="password"]')) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, 'clave-sintetica-123');
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+  }
+  await act(async () => {
+    document.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise(resolve => setTimeout(resolve, 30));
+  });
+  assert.deepEqual(requests.find(r => r.path.endsWith('/auth/password/complete')).body, { token: 'synthetic-token', password: 'clave-sintetica-123' });
+  assert.equal(window.location.hash, '');
+  assert.match(document.querySelector('#test').textContent, /Contraseña guardada/);
 });
