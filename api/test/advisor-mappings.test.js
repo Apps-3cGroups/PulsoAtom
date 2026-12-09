@@ -32,6 +32,7 @@ async function fixture() {
   const store = {
     read() { throw new Error('El catálogo no debe leer el historial'); },
     transaction() { throw new Error('El catálogo no debe escribir el historial'); },
+    async readUserByEmail(email) { return state.users.find(user => user.email?.toLowerCase() === email.toLowerCase()); },
     async readAuthentication(hash) { return { sessions: state.sessions.filter(s => s.id === hash), users: state.users }; },
     async authenticationTransaction(fn) { const draft = structuredClone(state); const result = await fn(draft); state = draft; return result; },
     async readAtomAdvisors(id) { return id === undefined ? directory : directory.filter(item => item.id === id); },

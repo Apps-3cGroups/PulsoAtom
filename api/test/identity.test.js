@@ -60,7 +60,7 @@ test('una cuenta por correo de tblPersonas usa el permiso propio de Pulso', asyn
   const store = { async read() { return structuredClone(state); }, async transaction(fn) { const draft = structuredClone(state); const result = await fn(draft); state = draft; return result; } };
   const app = createApp(store, { demo: false, origin, sessionHours: 8, secureCookie: false, timezone: 'America/Tegucigalpa' }, { configured: false }, identity);
   const client = request.agent(app);
-  assert.equal((await client.get('/pulsoAtom/api/meta')).body.authMode, 'somos3c-email');
+  assert.equal((await client.get('/pulsoAtom/api/meta')).body.authMode, 'unified');
   await write(client, 'post', '/auth/login', { username: person.username, password: 'clave-correcta' }).expect(200);
   assert.equal((await client.get('/pulsoAtom/api/auth/me')).body.user.role, 'admin');
   person.active = false;

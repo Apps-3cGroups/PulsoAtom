@@ -952,3 +952,10 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .substitution-verification-case { margin-top: 16px; padding: 16px; border: 1px solid var(--border, #e5e7eb); border-radius: 12px; overflow-wrap: anywhere; }
 .substitution-verification-case .evidence-quote { margin: 12px 0 0; white-space: pre-wrap; }
 .substitution-verification-case details { margin-top: 8px; color: var(--text-secondary, #667085); }
+
+.password-access { min-height: 100dvh; display: grid; align-content: center; justify-items: center; gap: 24px; padding: 24px; }
+.password-access .login-card { width: min(100%, 480px); }
+.password-access .ant-alert { margin-bottom: 16px; }
+.password-recovery-link { display: block; text-align: center; margin-top: 16px; }
+.access-create-fields { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(220px, 1fr) 180px; gap: 16px; }
+@media (max-width: 800px) { .access-create-fields { grid-template-columns: 1fr; gap: 0; } }
