@@ -15,7 +15,9 @@ export function verifyPassword(password, encoded) {
 }
 export const tokenHash = (token) => createHash('sha256').update(token).digest('hex');
 export const newToken = () => randomBytes(32).toString('base64url');
-export const publicUser = ({ id, name, email, role }) => ({ id, name, email, role });
+// A verified presentation correction never changes the source identity or permissions.
+export const userDisplayName = user => (typeof user.displayNameOverride === 'string' && user.displayNameOverride.trim()) || user.name;
+export const publicUser = user => ({ id: user.id, name: userDisplayName(user), email: user.email, role: user.role });
 export function requireUser(req, _res, next) {
   if (!req.user) return next(new AppError(401, 'Inicia sesión para continuar.', 'UNAUTHENTICATED'));
   next();

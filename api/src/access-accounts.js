@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { rateLimit } from 'express-rate-limit';
 import { AppError } from './errors.js';
-import { hashPassword, newToken, tokenHash, requireAdmin } from './auth.js';
+import { hashPassword, newToken, tokenHash, requireAdmin, userDisplayName } from './auth.js';
 import { sendMail } from './services/tdMailService.js';
 
 export const normalizeEmail = value => String(value || '').trim().toLowerCase();
 export const isLocalAccount = user => !!user && !user.externalId;
 export const accountEmail = user => user.loginEmail || (!user.email?.endsWith('@pulso.local') ? user.email : null);
-export const accountSummary = user => ({ id: user.id, name: user.name, email: accountEmail(user), role: user.role,
+export const accountSummary = user => ({ id: user.id, name: userDisplayName(user), email: accountEmail(user), role: user.role,
   active: user.active, sourceManaged: !!user.externalId && (!user.externalGrant || !!user.sourceAdministrator), provider: isLocalAccount(user) ? 'local' : 'somos',
   pendingActivation: isLocalAccount(user) && !user.passwordHash });
 export const readAccounts = store => store.readUsers ? store.readUsers() : store.read().then(state => state.users);
