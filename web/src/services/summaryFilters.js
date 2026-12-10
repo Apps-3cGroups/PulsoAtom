@@ -38,11 +38,11 @@ export function bothModelsComplete(conversation) {
   // Status labels alone cannot establish that coverage in an older response.
   return conversation.bothModelsComplete === true && evaluationStatus(conversation) === 'evaluated';
 }
-export function filterSummaryConversations(conversations, visible, { includePending = false, bothComplete = false } = {}) {
+export function filterSummaryConversations(conversations, visible, { includePending = false, bothComplete = false, kinds = figureKinds } = {}) {
   if (!visible.length) return [];
   const eligible = conversations.filter(c => (!bothComplete || bothModelsComplete(c))
     && (includePending || !['not_evaluated', 'review_pending'].includes(evaluationStatus(c))));
-  if (figureKinds.every(kind => visible.includes(kind))) return eligible;
+  if (kinds.every(kind => visible.includes(kind))) return eligible;
   return eligible.filter(c => compactMarks([c], { visible, classification: 'all' }).kinds.length > 0);
 }
 export function summaryMetrics(conversations) {

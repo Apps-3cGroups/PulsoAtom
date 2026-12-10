@@ -1,7 +1,8 @@
+import { flagTypeOf, flagTypeKinds } from '../services/flagTypes';
 import { conversationClock } from '../services/conversationTime';
 import { countryLabel } from '../services/presentationText';
 import { conversationLink } from '../services/conversationNavigation';
-import { selectedCountries, selectedFigures, figureKinds, cleanSummaryParams, filterSummaryConversations, summaryMetrics } from '../services/summaryFilters';
+import { selectedCountries, selectedFigures, cleanSummaryParams, filterSummaryConversations, summaryMetrics } from '../services/summaryFilters';
 import { useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, Button, ConfigProvider, Tooltip } from 'antd';
@@ -32,7 +33,8 @@ export default function Summary() {
   const mapRef = useRef(null);
   const countries = selectedCountries(filters, bootstrap.countries);
   const classification = 'all';
-  const visible = selectedFigures(filters);
+  const availableKinds = [...flagTypeKinds(bootstrap.flagTypes), 'refuted', 'human'];
+  const visible = selectedFigures(filters, availableKinds);
   const patchFilters = values => setParams(previous => {
     const next = cleanSummaryParams(previous);
     for (const [key, value] of Object.entries(values)) value == null ? next.delete(key) : next.set(key, value);
@@ -67,7 +69,7 @@ export default function Summary() {
   const open = c => navigate(conversationLink(c.id, returnTo));
   const openHistory = code => navigate(`/historico?${queryString({ from, to, country: code, dateBasis: 'activity' })}`);
   const toggle = kind => patchFilters({ figures: (visible.includes(kind) ? visible.filter(v => v !== kind) : [...visible, kind]).join(',') });
-  const filtered = useMemo(() => filterSummaryConversations(current?.conversations || [], visible), [current, visible.join(',')]);
+  const filtered = useMemo(() => filterSummaryConversations(current?.conversations || [], visible, { kinds: availableKinds }), [current, visible.join(','), availableKinds.join(',')]);
   const metrics = current ? summaryMetrics(filtered) : null;
   const flagPercentage = summaryPercentage(metrics?.savedAlertCases, metrics?.savedResults);
   const positivePercentage = summaryPercentage(metrics?.savedPositiveCases, metrics?.savedResults);
@@ -95,14 +97,14 @@ export default function Summary() {
       components: { Select: { zIndexPopup: 1100 } },
       ...(compact ? { token: { colorBgBase: '#f8fafc', colorBgContainer: '#ffffff', colorTextBase: '#243449', colorPrimary: '#5267a3', colorBorder: '#d5dde7', colorTextPlaceholder: '#69788a', controlHeight: 30 * fontScale } } : {}),
     }}><section className="overview-panel"><div className="summary-controls" aria-label="Filtros del resumen">
-      <div className="summary-figures"><ExceptionsFilter kinds={figureKinds} selected={visible} onToggle={toggle} /><span className="summary-map-hint"><AppstoreOutlined />{compact ? 'Cada rectángulo es una conversación o grupo' : 'Cada rectángulo es una conversación'}</span></div>
+      <div className="summary-figures"><ExceptionsFilter kinds={availableKinds} selected={visible} onToggle={toggle} /><span className="summary-map-hint"><AppstoreOutlined />{compact ? 'Cada rectángulo es una conversación o grupo' : 'Cada rectángulo es una conversación'}</span></div>
       <div className="control-group summary-period"><span className="control-label">PERÍODO</span><div className="segmented-range">{SUMMARY_PRESETS.map(value => <button key={value} aria-pressed={preset === value} onClick={() => changeRange(value)}>{value === 1 ? 'Ayer' : `${value} días`}</button>)}</div></div>
       <CountrySelect label="Países del resumen" countries={bootstrap.countries} value={countries} onChange={values => patchFilters({ countries: values.length ? values.sort().join(',') : null })} />
     </div>
       {rangeError ? <Alert type="error" showIcon message={rangeError} /> : error ? <ErrorState error={error} retry={reload} /> : waiting || !current ? <LoadingState /> : !metrics.total ? <div><EmptyState title={visible.length ? "Sin coincidencias" : "Ninguna excepción seleccionada"} description={visible.length ? "No hay conversaciones evaluadas que coincidan con el período y los filtros." : "Selecciona alguna excepción para mostrar conversaciones."} /><Button className="reset-figures" onClick={() => patchFilters({ figures: null })}>Restablecer excepciones</Button></div> : compact ? <CompactSummaryMap groups={groups} days={days} visible={visible} classification={classification} onOpen={open} onHistory={openHistory} /> : <div ref={mapRef} className="conversation-map" style={{ '--days': days.length }}><div className="map-scroll"><div className="map-head"><div className="map-name-head">PAÍS / ASISTENTE DE VENTA</div><div className="map-day-heads">{days.map((day, i) => <div key={day} className={i === 0 ? 'latest-day' : ''}><span title={dateText(day)}>{dateText(day, { year: undefined, weekday: 'short' })}</span></div>)}</div></div>{groups.map(group => {
         return <section className="country-lanes" key={group.code}><div className="country-title"><button onClick={() => openHistory(group.code)}>{countryLabel(group.code, group.name)}<span className="country-code">{group.code}</span><RightOutlined /></button></div>{group.agents.map(agent => <div className="agent-lane" key={agent.id}><div className="lane-name" title={agent.name}><span className="agent-dot" /><span>{agent.name}</span></div><div className="lane-days">{days.map(day => <div className="day-cells" key={day}>{agent.byDay[day].map(c => {
-          const marks = displayedMarks(c).filter(m => (visible.includes(markKind(m)) || visible.includes(classificationOf(m)) && m.effective) && (classification === 'all' || classificationOf(m) === classification));
-          const kinds = [...new Set(marks.flatMap(m => m.kind === 'refuted' ? ['refuted'] : [classificationOf(m), ...(m.origin === 'human' || m.kind === 'human' ? ['human'] : [])]).filter(kind => visible.includes(kind)))];
+          const marks = displayedMarks(c).filter(m => (visible.includes(markKind(m)) || visible.includes(flagTypeOf(m)) && m.effective) && (classification === 'all' || classificationOf(m) === classification));
+          const kinds = [...new Set(marks.flatMap(m => m.kind === 'refuted' ? ['refuted'] : [flagTypeOf(m), ...(m.origin === 'human' || m.kind === 'human' ? ['human'] : [])]).filter(kind => visible.includes(kind)))];
           const sourceChanged = hasChangedEvaluation(c);
           const agreed = (sourceChanged ? historicalDualMarks(c) : dualMarks(c)).filter(m => classification === 'all' || classificationOf(m) === classification);
           const status = evaluationStatus(c), pending = status !== 'evaluated';

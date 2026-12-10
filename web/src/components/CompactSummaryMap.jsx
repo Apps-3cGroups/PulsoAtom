@@ -1,3 +1,5 @@
+import { usePortal } from '../hooks';
+import { resolveFlagType } from '../services/flagTypes';
 import { conversationClock } from '../services/conversationTime';
 import { countryLabel } from '../services/presentationText';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -13,6 +15,8 @@ const labels = { critical: 'Crítico', normal: 'Menor', refuted: 'Refutado', hum
 
 export default function CompactSummaryMap({ groups, days, visible, variable, classification, onOpen, onHistory }) {
   const { fontScale } = useAppearance();
+  const portal = usePortal();
+  const typeLabel = kind => resolveFlagType(portal?.bootstrap?.flagTypes, kind)?.name || labels[kind] || kind;
   const map = useRef(null), timeline = useRef(null);
   const [layout, setLayout] = useState({ slots: 1, rowHeight: 20 });
   const [selection, setSelection] = useState(null);
@@ -50,7 +54,7 @@ export default function CompactSummaryMap({ groups, days, visible, variable, cla
           const title = grouped ? `${conversations.length} conversaciones · ${agent.name}` : conversations[0].client.name;
           const changedLabel = changed ? grouped ? `${changed} de ${conversations.length} con datos actualizados · resultados originales guardados`
             : `${evaluationStatusLabel(conversations[0])}${names.length ? '' : ` · ${noVisibleFlagsLabel(conversations[0])}`}` : '';
-          return <Tooltip key={conversations[0].id} mouseEnterDelay={.2} title={<div className="conversation-tooltip"><b>{title}</b><span>{grouped ? `${dateText(day)} · Abrir grupo para ver cada conversación` : `${conversationClock(conversations[0]).dateTime(conversations[0].displayAt)} · ${conversationClock(conversations[0]).label}`}</span>{changed > 0 && <strong className="compact-source-status">{changedLabel}</strong>}<span>{names.length ? `${changed === conversations.length ? 'Marcas históricas: ' : ''}${names.join(' · ')}` : changed ? 'No se interpretan como conversaciones sin flags.' : 'Sin flags visibles'}</span>{pending && <span>Contiene evaluaciones pendientes o parciales</span>}{agreed && <span>Hay flags vigentes detectados por ambos modelos</span>}{historicalAgreement && <span>Coincidencia histórica de ambos modelos</span>}</div>}><button className={`compact-conversation tone-${kinds[0] || 'neutral'} ${pending ? 'is-pending' : ''} ${kinds.length ? 'with-flags' : ''} ${grouped ? 'is-group' : ''} ${agreed ? 'is-dual' : ''} ${changed ? 'is-source-changed' : ''}`} aria-label={`${grouped ? 'Abrir grupo de ' : 'Abrir '}${title}, ${day}${changed ? `, ${changedLabel}${kinds.length ? `, ${kinds.map(k => labels[k]).join(', ')}` : ''}` : kinds.length ? `, ${kinds.map(k => labels[k]).join(', ')}` : ', sin flags visibles'}`} onClick={() => openGroup(conversations, agent, day)}>{kinds.map(kind => <span className={`compact-symbol compact-symbol-${kind}`} key={kind}><Mark kind={kind} small /><i /></span>)}</button></Tooltip>;
+          return <Tooltip key={conversations[0].id} mouseEnterDelay={.2} title={<div className="conversation-tooltip"><b>{title}</b><span>{grouped ? `${dateText(day)} · Abrir grupo para ver cada conversación` : `${conversationClock(conversations[0]).dateTime(conversations[0].displayAt)} · ${conversationClock(conversations[0]).label}`}</span>{changed > 0 && <strong className="compact-source-status">{changedLabel}</strong>}<span>{names.length ? `${changed === conversations.length ? 'Marcas históricas: ' : ''}${names.join(' · ')}` : changed ? 'No se interpretan como conversaciones sin flags.' : 'Sin flags visibles'}</span>{pending && <span>Contiene evaluaciones pendientes o parciales</span>}{agreed && <span>Hay flags vigentes detectados por ambos modelos</span>}{historicalAgreement && <span>Coincidencia histórica de ambos modelos</span>}</div>}><button className={`compact-conversation tone-${kinds[0] || 'neutral'} ${pending ? 'is-pending' : ''} ${kinds.length ? 'with-flags' : ''} ${grouped ? 'is-group' : ''} ${agreed ? 'is-dual' : ''} ${changed ? 'is-source-changed' : ''}`} aria-label={`${grouped ? 'Abrir grupo de ' : 'Abrir '}${title}, ${day}${changed ? `, ${changedLabel}${kinds.length ? `, ${kinds.map(typeLabel).join(', ')}` : ''}` : kinds.length ? `, ${kinds.map(typeLabel).join(', ')}` : ', sin flags visibles'}`} onClick={() => openGroup(conversations, agent, day)}>{kinds.map(kind => <span className={`compact-symbol compact-symbol-${kind}`} key={kind}><Mark kind={kind} small /><i /></span>)}</button></Tooltip>;
         })}</div>)}</div></div>)}
       </section>)}
     </div>

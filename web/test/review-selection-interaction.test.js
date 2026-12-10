@@ -82,7 +82,7 @@ before(async () => {
 });
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
-  router?.dispose(); root = null; router = null; requests.length = 0; ordinaryRows = []; bootstrap.reviewSelection = reviewSelection;
+  router?.dispose(); root = null; router = null; requests.length = 0; ordinaryRows = []; bootstrap.reviewSelection = reviewSelection; delete bootstrap.flagTypes;
 });
 after(() => { globalThis.fetch = originalFetch; dom?.window.close(); });
 
@@ -219,4 +219,15 @@ test('invalid explicit periods wait for correction instead of querying another d
   await render('/?from=2026-11-01&to=2026-12-02');
   assert.equal(requests.length, 0);
   assert.match(document.querySelector('#test').textContent, /máximo de 31 días/);
+});
+
+
+test('Histórico restaura y envía el tipo personalizado del filtro en la URL', async () => {
+  bootstrap.flagTypes = [{ id: 'ft_custom', name: 'Oportunidad comercial', icon: 'star', color: '#8055a5', behavior: 'normal', active: true }];
+  await render('/historico?flagType=ft_custom&country=HN');
+  assert.equal(latestRequest().searchParams.get('flagType'), 'ft_custom');
+  assert.equal(latestRequest().searchParams.get('country'), 'HN');
+  assert.match(document.querySelector('.filter-panel').textContent, /Oportunidad comercial/);
+  await act(async () => router.navigate('/historico?country=HN'));
+  assert.equal(latestRequest().searchParams.has('flagType'), false);
 });

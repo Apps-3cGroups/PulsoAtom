@@ -1,3 +1,5 @@
+import { usePortal } from '../hooks';
+import { resolveFlagType } from '../services/flagTypes';
 import { countryLabel, countryMatchesSearch } from '../services/presentationText';
 import Select from './Select';
 import { DownOutlined } from '@ant-design/icons';
@@ -7,10 +9,12 @@ import './ExceptionControls.css';
 const labels = { critical: 'Crítico', normal: 'Menor', positive: 'Positivo', refuted: 'Refutado', human: 'Humano' };
 
 export function ExceptionsFilter({ kinds, selected, onToggle }) {
+  const portal = usePortal();
+  const label = kind => resolveFlagType(portal?.bootstrap?.flagTypes, kind)?.name || labels[kind] || kind;
   return <><span className="control-label">Excepciones</span>{kinds.map(kind => <button
     type="button" key={kind} className={`legend-toggle exception-toggle ${selected.includes(kind) ? 'selected' : ''}`}
-    aria-label={labels[kind]} aria-pressed={selected.includes(kind)} onClick={() => onToggle(kind)}
-  ><Mark kind={kind} />{labels[kind]}</button>)}</>;
+    aria-label={label(kind)} aria-pressed={selected.includes(kind)} onClick={() => onToggle(kind)}
+  ><Mark kind={kind} />{label(kind)}</button>)}</>;
 }
 
 export function CountrySelect({ countries, value, onChange, label }) {

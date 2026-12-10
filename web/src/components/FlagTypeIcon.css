@@ -1,0 +1,12 @@
+.mark.configured-mark { display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; border-radius: 0; transform: none; flex-shrink: 0; }
+.configured-mark svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.type-choice { display: inline-flex; align-items: center; gap: 8px; }
+.type-preview { display: flex; align-items: center; gap: 12px; padding: 18px; margin-bottom: 18px; background: var(--surface, #f5f8f5); border: 1px solid var(--border, #dce5db); border-radius: 8px; }
+.type-preview .mark { width: 24px; height: 24px; }
+.flag-types-toolbar { display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.flag-types-toolbar > .ant-input-affix-wrapper { max-width: 420px; }
+.catalog-tabs { margin-bottom: 20px; }
+.flag-types-note { margin-bottom: 16px; }
+.summary-figures, .active-legend { flex-wrap: wrap; }
+.compact-symbol:has(.configured-mark) > i { display: none; }
+.compact-symbol .configured-mark { display: inline-flex !important; width: 7px !important; height: 7px !important; }

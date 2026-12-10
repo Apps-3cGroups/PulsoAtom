@@ -1,3 +1,4 @@
+import { mountFlagTypes, flagTypes, assignFlagType, flagTypeId } from './flag-types.js';
 import { mountAccessAccounts, readAccountByEmail, normalizeEmail } from './access-accounts.js';
 import { mountAutomationRoutes } from './automation-routes.js';
 import { mountAdvisorMappingRoutes } from './advisor-mapping-routes.js';
@@ -64,6 +65,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   const externalUserId = id => `${identity?.mode === 'person-email' ? 'somos3c-person' : 'somos3c'}:${id}`;
   const readHistory = (fresh = false) => store.readWithConversations ? store.readWithConversations({ fresh }) : store.read();
   const readSelectedHistory = async id => store.readReviewSelection ? store.readReviewSelection(id) : applyReviewSelection(await readHistory(), id);
+  const catalogTransaction = fn => store.catalogTransaction ? store.catalogTransaction(fn) : store.transaction(fn);
   const authenticationTransaction = fn => store.authenticationTransaction ? store.authenticationTransaction(fn) : store.transaction(fn);
   const readSettings = async () => store.readSettings ? store.readSettings() : (await store.read()).settings || {};
   const settingsTransaction = fn => store.settingsTransaction ? store.settingsTransaction(fn) : store.transaction(state => fn(state.settings ||= {}));
@@ -181,6 +183,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   });
   mountAccessAccounts(app, prefix, { store, config, identity, transaction: authenticationTransaction, externalUserId, mail: tdServices.mail });
   app.use(prefix, requireUser);
+  mountFlagTypes(app, prefix, { store });
   mountBusinessHoursRoutes(app, prefix, { service: modelServices.businessHours, config });
   mountModelRoutes(app, prefix, { store, registry, config, requireAdmin, readHistory, reviewHistory, ...modelServices });
   mountTdRoutes(app, prefix, requireAdmin, { enabled: !config.demo, ...tdServices });
@@ -238,10 +241,11 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     const dates = state.conversations.map(c => c.date).sort();
     const activityDates = state.conversations.map(c => c.activityDate || c.date).sort();
     res.json({
+      flagTypes: flagTypes(state),
       mode: config.demo ? 'demo' : 'real', metadata: state.metadata, timezone: config.timezone,
       countries: (state.countries || countries).map(({ code, name }) => ({ code, name })),
       agents: [...new Map(state.conversations.map(c => [c.agent.id, { ...c.agent, country: c.country }])).values()],
-      catalog: currentCatalog(state).map(v => ({ id: v.id, name: v.name, family: v.family, phase: v.phase, mark: v.mark, type: v.type, active: v.active, version: v.version, availability: catalogAvailability(v) })),
+      catalog: currentCatalog(state).map(v => ({ id: v.id, name: v.name, family: v.family, phase: v.phase, mark: v.mark, type: v.type, flagTypeId: flagTypeId(v), flagTypeSnapshot: v.flagTypeSnapshot, active: v.active, version: v.version, availability: catalogAvailability(v) })),
       dateRange: { min: dates.at(0) || null, max: dates.at(-1) || null },
       activityDateRange: { min: activityDates.at(0) || null, max: activityDates.at(-1) || null },
       integrations: status(state), reviewSelection: publicReviewSelection(state),
@@ -257,17 +261,17 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   });
   app.post(`${prefix}/catalog`, requireAdmin, async (req, res) => {
     const input = createCatalogSchema.parse(req.body);
-    const item = await store.transaction(state => {
+    const item = await catalogTransaction(state => {
       if (state.catalog.some(v => v.variable === input.variable)) throw new AppError(409, 'Ya existe una variable con ese código.', 'DUPLICATE_VARIABLE');
       const item = { ...input, id: input.variable, order: Math.max(0, ...state.catalog.map(v => v.order)) + 1, version: 1, template: false };
-      validateCatalog(item); state.catalog.push(item); saveCatalogVersion(state, item, req.user, 'crear'); return item;
+      assignFlagType(state, item); validateCatalog(item); state.catalog.push(item); saveCatalogVersion(state, item, req.user, 'crear'); return item;
     });
     res.status(201).json({ item });
   });
   app.post(`${prefix}/catalog/batch-status`, requireAdmin, async (req, res) => {
     const input = batchSchema.parse(req.body);
     if (new Set(input.items.map(v => v.id)).size !== input.items.length) throw new AppError(422, 'La selección contiene variables duplicadas.');
-    const result = await store.transaction(state => {
+    const result = await catalogTransaction(state => {
       const selected = input.items.map(ref => {
         const item = state.catalog.find(v => v.id === ref.id);
         if (!item) throw new AppError(404, 'Una variable seleccionada ya no existe.');
@@ -289,12 +293,13 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   });
   app.patch(`${prefix}/catalog/:id`, requireAdmin, async (req, res) => {
     const { expectedVersion, ...input } = updateCatalogSchema.parse(req.body);
-    const item = await store.transaction(state => {
+    const item = await catalogTransaction(state => {
       const current = state.catalog.find(v => v.id === req.params.id);
       if (!current) throw new AppError(404, 'Variable no encontrada.');
       ensureVersion(current, expectedVersion);
       const updated = { ...current, ...input, version: current.version + 1 };
-      validateCatalog(updated); Object.assign(current, updated);
+      if (input.flagTypeId === undefined && (!['Flag', 'Calculado'].includes(input.type) || input.mark !== current.mark || input.polarity !== current.polarity)) { delete updated.flagTypeId; delete updated.flagTypeSnapshot; }
+      assignFlagType(state, updated, current); validateCatalog(updated); Object.assign(current, updated);
       saveCatalogVersion(state, current, req.user, 'editar'); return current;
     });
     res.json({ item });
@@ -321,12 +326,15 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   };
   app.get(`${prefix}/active`, async (req, res) => {
     const query = listQuerySchema.parse({ ...req.query, pageSize: req.query.pageSize || 12 });
-    const figures = activeFiguresSchema.parse(req.query.figures);
+    const requestedFigures = activeFiguresSchema.parse(req.query.figures);
     if (query.modelProfileId && req.user.role !== 'admin') throw new AppError(403, 'La consulta por modelo está disponible solo en administración.', 'FORBIDDEN');
     const state = store.readForNavigation ? await store.readForNavigation(query, { activeOnly: true, summaryOnly: true }) : await readHistory();
+    const kinds = flagTypes(state).map(type => type.id);
+    const figures = req.query.figures === undefined ? kinds : requestedFigures;
+    if (figures.some(id => !kinds.includes(id))) throw new AppError(422, 'Un tipo de flag seleccionado no existe.', 'UNKNOWN_FLAG_TYPE');
     const reasons = new Map(state.conversations.map(c => [c.id, activeReason(c, state.settings)]));
     const active = { ...state, conversations: state.conversations.filter(c => reasons.get(c.id)) };
-    const conversations = activeConversations(filteredConversations(active, query), figures).sort(activePriorityOrder);
+    const conversations = activeConversations(filteredConversations(active, query), figures, kinds).sort(activePriorityOrder);
     const items = conversations.slice((query.page - 1) * query.pageSize, query.page * query.pageSize)
       .map(c => ({ ...c, activeReason: reasons.get(c.id) }));
     const ids = new Set(items.map(c => c.id));

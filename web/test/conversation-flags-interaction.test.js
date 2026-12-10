@@ -72,12 +72,12 @@ function fixture(historical) {
     variables, messages, evaluated: true, evaluationStatus: 'evaluated', sourceChanged: historical, historicalFlagsAvailable: historical,
     evaluation: { sourceChanged: historical, evaluatedCount: 2, modelReviews: [] } };
 }
-async function render(value, role = 'supervisor') {
+async function render(value, role = 'supervisor', flagTypes) {
   conversation = value;
   router = createMemoryRouter([{ path: '/conversacion/:id', element: h(Conversation) }], { initialEntries: ['/conversacion/synthetic'] });
   root = createRoot(document.querySelector('#test'));
   await act(async () => root.render(h(ConfigProvider, { theme: { token: { motion: false } } },
-    h(PortalContext.Provider, { value: { bootstrap: { timezone: 'America/Tegucigalpa' }, user: { role } } }, h(RouterProvider, { router })))));
+    h(PortalContext.Provider, { value: { bootstrap: { timezone: 'America/Tegucigalpa', flagTypes }, user: { role } } }, h(RouterProvider, { router })))));
 }
 async function click(element) {
   assert.ok(element, 'Expected actionable element');
@@ -299,4 +299,17 @@ test('el administrador busca por nombre y elige la presentación sin introducir 
   assert.deepEqual(saved, { candidateId: 'candidate', unit: 'FA', productName: 'Tirzepatida', matchId: 'match' });
   assert.equal(searches, 1);
   assert.match(document.querySelector('.ant-card.detail-alert').textContent, /Registrado · Tirzepatida 5 mg.*Registro 009/);
+});
+
+
+test('tipo personalizado aparece con su nombre e ícono en la conversación', async () => {
+  const type = { id: 'ft_custom', name: 'Oportunidad comercial', behavior: 'normal', icon: 'star', color: '#8055a5', active: true };
+  const value = fixture(false);
+  Object.assign(value.variables[0], { flagTypeId: type.id, flagTypeSnapshot: type });
+  await render(value, 'supervisor', [type]);
+  const group = document.querySelector(`.message-flag-group-${type.id}`);
+  assert.ok(group);
+  assert.match(group.querySelector('h4').textContent, /Oportunidad comercial/);
+  assert.match(group.querySelector('.message-flag-source').textContent, /Oportunidad comercial/);
+  assert.ok(group.querySelector('[role="img"][aria-label="Oportunidad comercial"] svg'));
 });
