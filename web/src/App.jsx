@@ -1,3 +1,4 @@
+import './components/FlagTypeIcon.css';
 import { useEffect, useMemo, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { App as AntApp, Avatar, Button, ConfigProvider, Dropdown, Form, Input, Alert } from 'antd';

@@ -1,3 +1,4 @@
+import { flagTypeOf } from './flagTypes.js';
 import { classificationOf, markKind, displayedMarks } from './flags.js';
 
 // Index once: dense month views must not scan the complete history for every day.
@@ -37,11 +38,11 @@ export function compactMarks(conversations, { visible, variable, classification 
   const names = new Set();
   for (const conversation of conversations) for (const mark of displayedMarks(conversation)) {
     if (variable && mark.id !== variable || classification !== 'all' && classificationOf(mark) !== classification) continue;
-    if (!(visible.includes(markKind(mark)) || visible.includes(classificationOf(mark)) && mark.effective)) continue;
+    if (!(visible.includes(markKind(mark)) || visible.includes(flagTypeOf(mark)) && mark.effective)) continue;
     names.add(mark.name);
-    for (const kind of mark.kind === 'refuted' ? ['refuted'] : [classificationOf(mark), ...(mark.origin === 'human' || mark.kind === 'human' ? ['human'] : [])]) {
+    for (const kind of mark.kind === 'refuted' ? ['refuted'] : [flagTypeOf(mark), ...(mark.origin === 'human' || mark.kind === 'human' ? ['human'] : [])]) {
       if (visible.includes(kind)) kinds.add(kind);
     }
   }
-  return { kinds: kindOrder.filter(kind => kinds.has(kind)), names: [...names] };
+  return { kinds: [...new Set([...kindOrder, ...visible])].filter(kind => kinds.has(kind)), names: [...names] };
 }

@@ -1,3 +1,4 @@
+import { flagTypeId } from './flag-types.js';
 import { conversationTimezone } from './conversation-timezone.js';
 import { config } from './config.js';
 import { messageCounts } from './message-counts.js';
@@ -20,6 +21,7 @@ import { normalizeSearchText } from './search-text.js';
 export const catalogFields = z.object({
   name: z.string().trim().min(3).max(160), family: z.string().trim().min(3).max(120),
   type: z.enum(['Flag', 'Métrica', 'Descriptor', 'Calculado']),
+  flagTypeId: z.string().regex(/^[a-z][a-z0-9_-]*$/).max(80).nullable().optional(),
   mark: z.enum(['', 'Crítico', 'P1', 'P2', '+', 'cat', 'sis', 't']),
   definition: z.string().trim().min(8).max(5000), method: z.enum(['IA', 'Código', 'IA + código', 'Cálculo']),
   phase: z.number().int().min(1).max(3), condition: z.string().trim().max(5000).default(''),
@@ -125,16 +127,17 @@ export function conversationView(state, conversation, context = viewContext(stat
     const dualDetected = effective && consensus?.detected === true;
     return { ...(detail ? { ...definition, availability: catalogAvailability(definition) }
       : { id: definition.id, name: definition.name, type: definition.type, method: definition.method }),
+      flagTypeId: classification ? flagTypeId(definition) : null, ...(definition.flagTypeSnapshot ? { flagTypeSnapshot: definition.flagTypeSnapshot } : {}),
       enabledInEvaluation: ref.active, result, verdict, review: review || null, kind, classification, priority, origin: review?.action === 'levantar' ? 'human' : 'system', effective, dualDetected, automaticFlagVisible, historicalAutomaticFlagVisible, historicalKind, consensusSuppressed, consensusPending };
   });
-  const marks = variables.filter(v => v.kind).map(v => ({ id: v.id, name: v.name, kind: v.kind, priority: v.priority, classification: v.classification, origin: v.origin, effective: v.effective, dualDetected: v.dualDetected,
+  const marks = variables.filter(v => v.kind).map(v => ({ id: v.id, name: v.name, kind: v.kind, priority: v.priority, classification: v.classification, flagTypeId: v.flagTypeId, ...(v.flagTypeSnapshot ? { flagTypeSnapshot: v.flagTypeSnapshot } : {}), origin: v.origin, effective: v.effective, dualDetected: v.dualDetected,
     comparison: v.result.comparison ? Object.fromEntries(['agreement', 'detections', 'votes', 'expected', 'missing', 'label'].map(k => [k, v.result.comparison[k]])) : null }));
   const historicalMarks = variables.filter(v => v.historicalKind).map(v => {
     const models = v.result.comparison.cells.map(({ profileId, label, provider, model, evaluationId, createdAt, sourceHash }) =>
       ({ profileId, label, provider, model, evaluationId, createdAt, sourceHash }));
     const dates = models.map(model => model.createdAt).filter(date => date && Number.isFinite(Date.parse(date)))
       .sort((a, b) => Date.parse(a) - Date.parse(b));
-    return { id: v.id, name: v.name, kind: v.historicalKind, priority: v.priority, classification: v.classification,
+    return { id: v.id, name: v.name, kind: v.historicalKind, priority: v.priority, classification: v.classification, flagTypeId: v.flagTypeId, ...(v.flagTypeSnapshot ? { flagTypeSnapshot: v.flagTypeSnapshot } : {}),
       origin: 'system', effective: false, historical: true, dualDetected: false, historicalDualDetected: true,
       createdAt: dates.at(-1) || null, models,
       comparison: { ...Object.fromEntries(['agreement', 'detections', 'votes', 'expected', 'missing'].map(key => [key, v.result.comparison[key]])),
@@ -173,6 +176,7 @@ export const listQuerySchema = z.object({
   dateBasis: z.enum(['started', 'activity']).default('activity'),
   agent: z.string().max(120).optional(), q: z.string().max(300).optional(), variable: z.string().max(160).optional(),
   priority: z.enum(['P1', 'P2', 'Crítico', 'Normal', 'all']).optional(),
+  flagType: z.string().regex(/^[a-z][a-z0-9_-]*$/).max(80).optional(),
   classification: z.enum(['critical', 'normal', 'positive', 'all']).optional(), agreement: z.enum(['both', 'all']).optional(),
   status: z.enum(['evaluated', 'pending', 'all']).optional(),
   completion: z.enum(['both', 'all']).optional(),
@@ -200,9 +204,9 @@ export function filteredConversations(state, query, textSearch = false) {
     if (!c) return false;
     const classification = query.classification && query.classification !== 'all' ? query.classification
       : ({ P1: 'critical', P2: 'normal', 'Crítico': 'critical', Normal: 'normal' })[query.priority];
-    const hasMarkFilter = classification || query.variable || query.agreement === 'both';
+    const hasMarkFilter = query.flagType || classification || query.variable || query.agreement === 'both';
     const matches = !hasMarkFilter || c.marks.some(m => (!classification || (m.effective && m.classification === classification))
-      && (!query.variable || m.id === query.variable) && (query.agreement !== 'both' || m.dualDetected));
+      && (!query.flagType || m.effective && m.flagTypeId === query.flagType) && (!query.variable || m.id === query.variable) && (query.agreement !== 'both' || m.dualDetected));
     return matches && (query.completion !== 'both' || c.bothModelsComplete)
       && (!query.status || query.status === 'all' || (query.status === 'evaluated' ? c.evaluated : !c.evaluated));
   }).sort((a, b) => (b.displayAt || b.displayDate).localeCompare(a.displayAt || a.displayDate) || a.id.localeCompare(b.id));

@@ -1,12 +1,13 @@
 export const classificationOf = item => {
   if (['critical', 'normal', 'positive'].includes(item.classification)) return item.classification;
+  if (['critical', 'normal', 'positive'].includes(item.flagTypeSnapshot?.behavior)) return item.flagTypeSnapshot.behavior;
   if (item.type && !['Flag', 'Calculado'].includes(item.type)) return null;
   if ((item.mark || item.priority) === '+' || item.kind === 'positive') return 'positive';
   if (['Crítico', 'P1', 'critical'].includes(item.mark || item.priority) || ['critical', 'p1'].includes(item.kind)) return 'critical';
   return 'normal';
 };
 export const flagLabel = kind => ({ critical: 'Flag crítico', normal: 'Flag menor', positive: 'Positivo', human: 'Flag humano', refuted: 'Refutado', P1: 'Flag crítico', P2: 'Flag menor', Crítico: 'Flag crítico', '+': 'Positivo' }[kind] || kind);
-export const markKind = item => ['human', 'refuted'].includes(item.kind) ? item.kind : classificationOf(item);
+export const markKind = item => ['human', 'refuted'].includes(item.kind) ? item.kind : item.flagTypeId || classificationOf(item);
 export const isDualDetection = mark => {
   if (mark.effective === false || mark.kind === 'refuted' || mark.codeRule || mark.error) return false;
   if (typeof mark.dualDetected === 'boolean') return mark.dualDetected;

@@ -7,6 +7,7 @@ import { isSubstitutionIndicator, supportsSubstitutionIndicator, substitutionAva
 // Presentation is derived from the saved definition, never from today's catalog.
 export function classificationOf(variable) {
   if (!['Flag', 'Calculado'].includes(variable.type)) return null;
+  if (['critical', 'normal', 'positive'].includes(variable.flagTypeSnapshot?.behavior)) return variable.flagTypeSnapshot.behavior;
   if (variable.mark === '+' || variable.polarity === 'positivo') return 'positive';
   return ['Crítico', 'P1'].includes(variable.mark) ? 'critical' : 'normal';
 }

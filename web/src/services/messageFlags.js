@@ -1,5 +1,7 @@
 import { classificationOf, flagVariables } from './flags.js';
 
+import { flagTypeOf, resolveFlagType } from './flagTypes.js';
+
 const asId = value => value === null || value === undefined || value === '' ? null : String(value);
 const evidenceList = evidence => Array.isArray(evidence) ? evidence : evidence ? [evidence] : [];
 const rank = variable => variable.kind === 'refuted' ? 3 : ({ critical: 0, normal: 1, positive: 2 }[classificationOf(variable)] ?? 4);
@@ -74,7 +76,7 @@ function matchesClassification(variable, classification) {
   if (!classification || classification === 'all') return true;
   if (classification === 'refuted') return variable.kind === 'refuted';
   if (classification === 'human') return variable.kind !== 'refuted' && (variable.kind === 'human' || variable.origin === 'human');
-  return classificationOf(variable) === classification;
+  return flagTypeOf(variable) === classification;
 }
 
 /** Filters messages, retaining every attached mark on each visible message. */
@@ -91,13 +93,23 @@ export function filterMessageRows(messages = [], index, { onlyMarked = false, va
 }
 
 /** Grouped Ant Design Select options. Human marks retain the event's severity. */
-export function groupFlagOptions(variables = []) {
-  const groups = [
+export function groupFlagsByType(variables = [], types = []) {
+  const defaults = [
     { key: 'critical', label: 'Flag crítico' },
     { key: 'normal', label: 'Flag menor' },
     { key: 'positive', label: '+ Positivo' },
     { key: 'refuted', label: 'Refutados' },
   ];
+  const ids = [...new Set([...defaults.map(group => group.key), ...types.map(type => type.id), ...variables.map(flagTypeOf)])]
+    .filter(id => id && id !== 'refuted').concat('refuted');
+  return ids.map(key => ({ classification: key,
+    label: key === 'refuted' ? 'Refutados' : resolveFlagType(types, variables.find(variable => flagTypeOf(variable) === key) || key)?.name
+      || defaults.find(group => group.key === key)?.label || key,
+    variables: variables.filter(variable => (variable.kind === 'refuted' ? 'refuted' : flagTypeOf(variable)) === key),
+  })).filter(group => group.variables.length);
+}
+
+export function groupFlagOptions(variables = [], types = []) {
   const seen = new Set();
   const flags = orderFlags(flagVariables(variables).filter(variable => {
     const id = asId(variable.id);
@@ -105,7 +117,7 @@ export function groupFlagOptions(variables = []) {
     seen.add(id);
     return true;
   }));
-  return groups.map(group => ({ label: group.label, options: flags
-    .filter(variable => (variable.kind === 'refuted' ? 'refuted' : classificationOf(variable)) === group.key)
-    .map(variable => ({ value: asId(variable.id), label: variable.name })) })).filter(group => group.options.length);
+  return groupFlagsByType(flags, types).map(group => ({ label: group.label,
+    options: group.variables.map(variable => ({ value: asId(variable.id), label: variable.name })),
+  }));
 }

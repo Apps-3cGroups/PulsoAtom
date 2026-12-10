@@ -1,3 +1,4 @@
+import { flagTypeOf, flagTypeKinds } from '../services/flagTypes';
 import { conversationClock } from '../services/conversationTime';
 import { countryLabel } from '../services/presentationText';
 import { conversationLink } from '../services/conversationNavigation';
@@ -6,7 +7,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Button, Pagination } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useApi, usePortal } from '../hooks';
-import { classificationOf, flagCount, noVisibleFlagsLabel, evaluationNeedsAttention, evaluationStatusLabel } from '../services/flags';
+import { flagCount, noVisibleFlagsLabel, evaluationNeedsAttention, evaluationStatusLabel } from '../services/flags';
 import { activeFigureKinds, activeRequestPath, visibleActiveMarks } from '../services/activeBoard';
 import { selectedCountries, selectedFigures, cleanOverviewParams } from '../services/summaryFilters';
 import { CountrySelect, ExceptionsFilter } from '../components/ExceptionControls';
@@ -16,10 +17,11 @@ import './Active.css';
 const pollRuns = data => data.runs?.some(run => ['scheduled', 'waiting_ingestion', 'waiting_evaluation', 'running'].includes(run.status));
 export default function Active() {
   const { bootstrap } = usePortal();
+  const availableKinds = flagTypeKinds(bootstrap.flagTypes);
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const countries = selectedCountries(params, bootstrap.countries);
-  const visible = selectedFigures(params, activeFigureKinds);
+  const visible = selectedFigures(params, availableKinds);
   const requestedPage = Number(params.get('page'));
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const patch = values => setParams(previous => {
@@ -33,7 +35,7 @@ export default function Active() {
     if (next.toString() !== params.toString()) setParams(next, { replace: true });
   }, [params, setParams]);
   const toggle = kind => patch({ figures: (visible.includes(kind) ? visible.filter(v => v !== kind) : [...visible, kind]).join(','), page: null });
-  const path = activeRequestPath({ countries, page, figures: visible });
+  const path = activeRequestPath({ countries, page, figures: visible, kinds: availableKinds });
   const { data, dataPath, loading, error, reload } = useApi(path, { timeoutMs: 60000, pollIntervalMs: 30000, pollWhile: pollRuns });
   const ready = data && dataPath === path && !error;
   useEffect(() => {
@@ -42,7 +44,7 @@ export default function Active() {
   return <div className="active-page">
     <h1 className="visually-hidden">Activas</h1>
     <section className="active-toolbar" aria-label="Filtros de Activas">
-      <div className="active-legend" aria-label="Excepciones de Activas"><ExceptionsFilter kinds={activeFigureKinds} selected={visible} onToggle={toggle} /></div>
+      <div className="active-legend" aria-label="Excepciones de Activas"><ExceptionsFilter kinds={availableKinds} selected={visible} onToggle={toggle} /></div>
       <CountrySelect label="Países de Activas" countries={bootstrap.countries} value={countries} onChange={values => patch({ countries: values.length ? values.sort().join(',') : null, page: null })} />
       <Button aria-label="Actualizar Activas" title="Actualizar Activas" icon={<ReloadOutlined />} loading={loading} onClick={reload} />
     </section>
@@ -65,7 +67,7 @@ export function ConversationEntry({ conversation: c, showCountry, returnTo, visi
     <header><div><h3 title={c.agent.name}>{c.agent.name}</h3>{showCountry && <div className="active-card-country">{countryLabel(c.country, c.countryName)}</div>}</div><span className={`active-card-status ${attention ? 'flagged' : ''}`}>{attention ? 'Con flags' : pending ? 'Pendiente' : 'OK'}</span></header>
     <div className="active-card-body">
       {c.activeReason?.code === 'friday-cohort' && <span className="active-pending">{c.activeReason.label}</span>}
-      {marks.length > 0 && <ul className="active-flags">{marks.map(m => <li key={m.id}><Mark kind={classificationOf(m)} small /><span>{m.name}</span></li>)}</ul>}
+      {marks.length > 0 && <ul className="active-flags">{marks.map(m => <li key={m.id}><Mark kind={flagTypeOf(m)} type={m.flagTypeSnapshot} small /><span>{m.name}</span></li>)}</ul>}
       {media.length > 0 && <div className="active-card-media"><Mark kind="media" /><span>{media.join(' · ')}</span></div>}
       {evaluationNeedsAttention(c) ? <span className="active-pending">{evaluationStatusLabel(c)}</span> : !marks.length && <span className="active-no-flags">{noVisibleFlagsLabel(c)}</span>}
       {!evaluationNeedsAttention(c) && c.unavailableFlags > 0 && <span className="muted small">{c.unavailableFlags} variables sin datos suficientes</span>}

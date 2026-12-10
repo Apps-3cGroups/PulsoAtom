@@ -1,16 +1,16 @@
 import { z } from 'zod';
 
 export const activeFigureKinds = ['critical', 'normal', 'positive'];
-export const activeFiguresSchema = z.string().max(100)
-  .refine(value => value === '' || value.split(',').every(kind => activeFigureKinds.includes(kind)), 'Selecciona únicamente Crítico, Menor o Positivo.')
+export const activeFiguresSchema = z.string().max(8000)
+  .refine(value => value === '' || value.split(',').every(kind => /^[a-z][a-z0-9_-]{0,79}$/.test(kind)), 'Selecciona tipos de flags válidos.')
   .optional()
   .transform(value => value === undefined ? [...activeFigureKinds] : [...new Set(value.split(',').filter(Boolean))]);
 
-export function activeConversations(conversations, figures) {
+export function activeConversations(conversations, figures, kinds = activeFigureKinds) {
   if (!figures.length) return [];
-  const all = activeFigureKinds.every(kind => figures.includes(kind));
+  const all = kinds.every(kind => figures.includes(kind));
   return conversations.filter(c => !['not_evaluated', 'review_pending'].includes(c.evaluationStatus)
-    && (all || c.marks.some(mark => mark.effective && mark.kind !== 'refuted' && figures.includes(mark.classification))));
+    && (all || c.marks.some(mark => mark.effective && mark.kind !== 'refuted' && figures.includes(mark.flagTypeId || mark.classification))));
 }
 
 // This order is local to Activas. Filtering never changes the saved counts.

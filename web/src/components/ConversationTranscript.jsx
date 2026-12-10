@@ -5,9 +5,12 @@ import { Button, Checkbox, Popover, Tooltip } from 'antd';
 import Select from './Select';
 import { ArrowLeftOutlined, ArrowRightOutlined, CloseOutlined, FlagOutlined } from '@ant-design/icons';
 import { classificationOf, flagLabel, noVisibleFlagsLabel, hasChangedEvaluation } from '../services/flags';
-import { filterMessageRows, groupFlagOptions } from '../services/messageFlags';
+import { filterMessageRows, groupFlagOptions, groupFlagsByType } from '../services/messageFlags';
 import { EmptyState, FlagSymbol } from './common';
 import { conversationFapResult, fapStatusLabel } from '../services/fapVerification';
+
+import { usePortal } from '../hooks';
+import { resolveFlagType } from '../services/flagTypes';
 
 const hasTime = value => !!value && Number.isFinite(Date.parse(value));
 const classificationOptions = [
@@ -19,15 +22,7 @@ const classificationOptions = [
   { value: 'refuted', label: 'Refutados' },
 ];
 
-function additionOptions(variables) {
-  return ['critical', 'normal', 'positive'].map(classification => ({
-    label: flagLabel(classification),
-    options: variables.filter(variable => classificationOf(variable) === classification)
-      .map(variable => ({ value: variable.id, label: variable.name })),
-  })).filter(group => group.options.length);
-}
-
-function MarkCard({ variable, messageCount, selected, onSelectFlag, onShowFlag, fapResult }) {
+function MarkCard({ variable, messageCount, selected, onSelectFlag, onShowFlag, fapResult, types }) {
   const classification = classificationOf(variable);
   const source = variable.kind === 'refuted' ? 'Refutado por humano'
     : variable.kind === 'human' || variable.origin === 'human' ? 'Flag humano'
@@ -44,7 +39,7 @@ function MarkCard({ variable, messageCount, selected, onSelectFlag, onShowFlag, 
       <span className="message-flag-title"><FlagSymbol mark={variable} /><b>{variable.name}</b>
         {variable.dualDetected && variable.kind !== 'refuted' && <small className="message-dual-badge" aria-label="Detectado por ambos modelos">2</small>}
       </span>
-      <span className="message-flag-source">{flagLabel(classification)} · {source}</span>
+      <span className="message-flag-source">{resolveFlagType(types, variable)?.name || flagLabel(classification)} · {source}</span>
       {fapResult && <span className="message-flag-source">{fapStatusLabel(fapResult)}</span>}
       <span className="message-flag-message-count">{messageCount ? `${messageCount} ${messageCount === 1 ? 'mensaje vinculado' : 'mensajes vinculados'}` : 'Sin mensaje vinculable'}</span>
     </button>
@@ -55,6 +50,9 @@ function MarkCard({ variable, messageCount, selected, onSelectFlag, onShowFlag, 
 
 export default function ConversationTranscript({ conversation, index, eligibleFlags = [], filters,
   onFiltersChange, highlight, onShowFlag, onShowContext, onAddFlag, selectedFlagId, onSelectFlag, onFocusMessage }) {
+  const portal = usePortal();
+  const types = portal?.bootstrap?.flagTypes;
+  const typeFilters = types?.length ? [{ value: 'all', label: 'Todas las marcas' }, ...types.map(type => ({ value: type.id, label: type.name })), ...classificationOptions.slice(-2)] : classificationOptions;
   const [addingTo, setAddingTo] = useState(null);
   const clock = conversationClock(conversation, { shortLabel: true });
   const messages = conversation.messages || [];
@@ -63,8 +61,8 @@ export default function ConversationTranscript({ conversation, index, eligibleFl
     const linkedIds = new Set([...index.byMessage.values()].flat().map(variable => variable.id));
     return index.markedVariables.filter(variable => linkedIds.has(variable.id));
   }, [index]);
-  const options = useMemo(() => groupFlagOptions(linkedVariables), [linkedVariables]);
-  const eligibleOptions = useMemo(() => additionOptions(eligibleFlags), [eligibleFlags]);
+  const options = useMemo(() => groupFlagOptions(linkedVariables, types), [linkedVariables, types]);
+  const eligibleOptions = useMemo(() => groupFlagsByType(eligibleFlags, types).map(group => ({ label: group.label, options: group.variables.map(variable => ({ value: variable.id, label: variable.name })) })), [eligibleFlags, types]);
   const flagMessageIds = useMemo(() => {
     const map = new Map();
     for (const message of messages) {
@@ -76,11 +74,7 @@ export default function ConversationTranscript({ conversation, index, eligibleFl
     }
     return map;
   }, [messages, index]);
-  const sidebarGroups = useMemo(() => ['critical', 'normal', 'positive', 'refuted'].map(classification => ({
-    classification,
-    label: classification === 'refuted' ? 'Refutados' : classification === 'positive' ? '+ Positivos' : flagLabel(classification),
-    variables: index.markedVariables.filter(variable => variable.kind === 'refuted' ? classification === 'refuted' : classificationOf(variable) === classification),
-  })).filter(group => group.variables.length), [index]);
+  const sidebarGroups = useMemo(() => groupFlagsByType(index.markedVariables, types), [index, types]);
   const selectedFlag = index.markedVariables.find(variable => String(variable.id) === String(selectedFlagId));
   const selectedMessageIds = selectedFlag ? flagMessageIds.get(String(selectedFlag.id)) || [] : [];
   const focusedPosition = Math.max(0, selectedMessageIds.indexOf(String(highlight)));
@@ -99,7 +93,7 @@ export default function ConversationTranscript({ conversation, index, eligibleFl
       <Select className="message-flag-filter" aria-label="Filtrar mensajes por flag" placeholder="Todos los flags" value={filters.variableId || undefined}
         allowClear showSearch optionFilterProp="label" options={options} onChange={variableId => patch({ variableId: variableId || null })} />
       <Select className="message-classification-filter" aria-label="Clasificación de las marcas de mensajes" value={filters.classification || 'all'}
-        options={classificationOptions} onChange={classification => patch({ classification })} />
+        options={typeFilters} onChange={classification => patch({ classification })} />
       <span className="message-filter-count" role="status" aria-live="polite">{rows.length} de {messages.length} mensajes</span>
       {filtered && <Button type="text" size="small" onClick={reset}>Ver todos</Button>}
     </div>
@@ -161,7 +155,7 @@ export default function ConversationTranscript({ conversation, index, eligibleFl
             <h4>{group.label}<span>{group.variables.length}</span></h4>
             {group.variables.map(variable => <MarkCard key={variable.id} variable={variable} messageCount={flagMessageIds.get(String(variable.id))?.length || 0}
               selected={String(variable.id) === String(selectedFlagId)} onSelectFlag={onSelectFlag} onShowFlag={onShowFlag}
-              fapResult={conversationFapResult(conversation, variable)} />)}
+              types={types} fapResult={conversationFapResult(conversation, variable)} />)}
           </section>)}
         {index.unlinkedVariables.length > 0 && <p className="message-flags-unlinked-note">{conversation.sourceChanged || conversation.evaluation?.sourceChanged
           ? 'Las marcas sin una cita verificable conservan su revisión, pero no se vinculan a los mensajes actuales.'
