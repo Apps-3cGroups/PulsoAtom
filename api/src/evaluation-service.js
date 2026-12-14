@@ -1,3 +1,5 @@
+import { PRODUCT_CONFUSION_POLICY_VERSION } from './product-confusion-policy.js';
+import { enqueueProductConfusionAfterEvaluation } from './product-confusion-review.js';
 import { runtimeConfiguration, reserveDailyAssignments, fingerprint } from './automation-configuration.js';
 import { evaluationInstructions } from './evaluator.js';
 import { validateOneOffRequest } from './one-off-evaluations.js';
@@ -212,6 +214,7 @@ export async function startEvaluationBatch(store, evaluator, options = {}) {
   const catalogVersions = catalogReferences(catalog);
   const job = { id: randomUUID(), purpose, status: options.automation ? 'queued' : 'running',
     fapChecklistVersion: 2,
+    productConfusionPolicyVersion: PRODUCT_CONFUSION_POLICY_VERSION,
     pricePolicyVersion: PRICE_POLICY_VERSION,
     businessHoursPolicyVersion: BUSINESS_HOURS_POLICY_VERSION,
     substitutionPolicyVersion: SUBSTITUTION_POLICY_VERSION,
@@ -514,8 +517,10 @@ export async function processTask(store, registry, job, task, conversation, cata
     const fap = !partial && store.supportsAutomaticFap && enqueueFapAfterEvaluation(state, job, source);
     const price = !partial && store.supportsAutomaticPrices && enqueuePriceAfterEvaluation(state, job, source);
     const substitution = !partial && store.supportsAutomaticSubstitutions && enqueueSubstitutionsAfterEvaluation(state, job, source);
-    return { fap, price, substitution };
+    const product = !partial && store.supportsAutomaticProductConfusion && enqueueProductConfusionAfterEvaluation(state, job, source);
+    return { fap, price, substitution, product };
   });
+  if (queuedChecks?.product) store.wakeAutomaticProductConfusion?.();
   if (queuedChecks?.fap) store.wakeAutomaticFap?.();
   if (queuedChecks?.price) store.wakeAutomaticPrices?.();
   if (queuedChecks?.substitution) store.wakeAutomaticSubstitutions?.();

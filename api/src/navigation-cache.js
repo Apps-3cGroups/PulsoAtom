@@ -18,6 +18,7 @@ export function enableNavigationSummaryCache(state, cache, revisions = new WeakM
   const fapChecks = grouped(state.fapShortageReviews, r => r.conversationId);
   const priceChecks = grouped(state.priceReviews, r => r.conversationId);
   const substitutionChecks = grouped(state.substitutionReviews, r => r.conversationId);
+  const productChecks = grouped(state.productConfusionReviews, r => r.conversationId);
   const fapMappings = digest(state.advisorMappings || []);
   const jobs = grouped(state.jobs, r => r.id), comparisons = grouped(state.comparisons, r => r.jobId);
   const catalog = digest([state.catalog, state.catalogVersions]);
@@ -28,7 +29,7 @@ export function enableNavigationSummaryCache(state, cache, revisions = new WeakM
     inputs.set(c.id, digest([catalog, c, results.length ? sourceFingerprint(c) : null,
       results.map(revision), work.map(revision), (references.get(c.id) || []).map(revision),
       (reviews.get(c.id) || []).map(revision), (verdicts.get(c.id) || []).map(revision),
-      (fapChecks.get(c.id) || []).map(revision), (priceChecks.get(c.id) || []).map(revision), (substitutionChecks.get(c.id) || []).map(revision), fapMappings,
+      (fapChecks.get(c.id) || []).map(revision), (priceChecks.get(c.id) || []).map(revision), (substitutionChecks.get(c.id) || []).map(revision), (productChecks.get(c.id) || []).map(revision), fapMappings,
       jobIds.flatMap(id => (jobs.get(id) || []).map(revision)), jobIds.flatMap(id => (comparisons.get(id) || []).map(revision))]));
   }
   snapshots.set(state, { cache, inputs });

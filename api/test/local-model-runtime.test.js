@@ -4,6 +4,10 @@ import { createState } from '../src/data/seed.js';
 import { registryFromEnv } from '../src/model-registry.js';
 import { runEvaluationBatch, resumeEvaluationBatch } from '../src/evaluation-service.js';
 import { runDailyTick } from '../src/daily-scheduler.js';
+import { AtomHistoryStore } from '../src/store.js';
+import { migratePriceCatalog } from '../src/price-catalog-migration.js';
+import { migrateSubstitutionCatalog } from '../src/substitution-catalog-migration.js';
+import { migrateProductConfusionCatalog } from '../src/product-confusion-catalog-migration.js';
 
 function fixture({ legacyPolicy = false, savedConfiguration = true } = {}) {
   const state = createState(false);
@@ -30,7 +34,7 @@ function fixture({ legacyPolicy = false, savedConfiguration = true } = {}) {
     assert.equal(envelope.body.stream, false);
     const input = JSON.parse(envelope.body.messages.at(-1).content);
     calls.push({ toolKey, model: envelope.body.model, variables: input.variables.map(v => v.id) });
-    const results = Object.fromEntries(input.variables.map(v => [v.id, { status: 'evaluado', value: 1,
+    const results = Object.fromEntries(input.variables.map(v => [v.id, control.itemResult ? control.itemResult(v) : { status: 'evaluado', value: 1,
       reason: 'Dato sintético explícito.', evidence_message_ids: control.failGemma && toolKey.startsWith('gemma') ? ['missing-message'] : ['m1'] }]));
     return { ok: true, status: 200, json: async () => ({ ok: true, tool_key: toolKey, request_uuid: `synthetic-request-${calls.length}`,
       method: 'POST', path: '/v1/chat/completions', upstream_status_code: 200, latency_ms: 1,
@@ -46,6 +50,35 @@ function fixture({ legacyPolicy = false, savedConfiguration = true } = {}) {
   };
   return { state, store, registry, calls, control, saved };
 }
+
+test('the actual scoped Atom worker queues prices, substitutions and product identity only after both models complete', async () => {
+  const f = fixture(); f.state.catalog = createState(false).catalog;
+  migratePriceCatalog(f.state); migrateSubstitutionCatalog(f.state); migrateProductConfusionCatalog(f.state);
+  f.state.catalog = f.state.catalog.filter(v => ['asistente_dio_info_incorrecta', 'sustituto_aplicable', 'asistente_confundio_producto'].includes(v.id));
+  const c = f.state.conversations[0]; c.sourceDocumentId = 'synthetic-document';
+  c.messages = [{ id: 'm0', actor: 'cliente', text: 'Busco Xirmen 5 mg.' }, { id: 'm1', actor: 'humano', text: 'Tenemos Xirmen 10 mg.' }];
+  f.control.itemResult = () => ({ status: 'evaluado', value: 0, reason: 'Extracción sintética.', evidence_message_ids: [], product_scope_complete: true,
+    product_pairs: [{ request_message_id: 'm0', response_message_id: 'm1', requested_product: 'Xirmen 5 mg', responded_product: 'Xirmen 10 mg', relation: 'respuesta' }] });
+  const observed = [], wakes = [];
+  const base = { ...f.store, priceVerifications: {}, substitutionVerifications: {}, productConfusionVerifications: {},
+    evaluationWorker: () => ({ read: f.store.read, transaction: async fn => {
+      const result = await f.store.transaction(fn);
+      observed.push({ completed: f.state.tasks.filter(t => t.status === 'completed').length,
+        queues: [f.state.priceAutomaticChecks, f.state.substitutionAutomaticChecks, f.state.productConfusionAutomaticChecks].filter(q => q?.length).length });
+      return result;
+    } }),
+  };
+  const store = new AtomHistoryStore(base, { read: async () => ({ conversations: [c], countries: [], loadedAt: '2026-12-14T18:00:00Z' }) });
+  for (const [key, name] of [['automaticPriceWorker', 'price'], ['automaticSubstitutionWorker', 'substitution'], ['automaticProductConfusionWorker', 'product']]) {
+    store[key] = { wake: () => wakes.push(name) };
+  }
+  const job = await runEvaluationBatch(store, f.registry, { max: 1 });
+  assert.equal(job.status, 'completed'); assert.equal(job.productConfusionPolicyVersion, 1);
+  assert.equal(f.state.priceAutomaticChecks.length, 1); assert.equal(f.state.substitutionAutomaticChecks.length, 1); assert.equal(f.state.productConfusionAutomaticChecks.length, 1);
+  assert.equal(f.state.productConfusionAutomaticChecks[0].pairs.length, 1);
+  assert.ok(observed.filter(o => o.completed < 2).every(o => o.queues === 0));
+  assert.deepEqual(wakes.sort(), ['price', 'product', 'substitution']);
+});
 
 async function waitForJob(state, id) {
   for (let i = 0; i < 100; i++) {
@@ -66,10 +99,10 @@ test('a batch uses both model IDs and tools saved in Pulso without model identif
   assert.ok(state.evaluations.every(e => e.provider === 'gateway' && !e.usedFallback));
   assert.deepEqual(state.evaluations.map(e => e.requestedModel), ['clef-model-saved', 'gemma-model-saved']);
   const gemma = state.evaluations.find(e => e.profileId === 'gemma-local');
-  assert.equal(gemma.modelConfiguration.outputSchemaVersion, 'gemma-schema-1');
-  assert.equal(gemma.outputSchemaVersion, 'gemma-schema-1');
-  assert.ok(state.attempts.filter(a => a.profileId === 'gemma-local').every(a => a.outputSchemaVersion === 'gemma-schema-1'));
-  assert.equal(state.tasks.find(t => t.profile.id === 'gemma-local').profileStates['gemma-local'].outputSchemaVersion, 'gemma-schema-1');
+  assert.equal(gemma.modelConfiguration.outputSchemaVersion, 'gemma-schema-2');
+  assert.equal(gemma.outputSchemaVersion, 'gemma-schema-2');
+  assert.ok(state.attempts.filter(a => a.profileId === 'gemma-local').every(a => a.outputSchemaVersion === 'gemma-schema-2'));
+  assert.equal(state.tasks.find(t => t.profile.id === 'gemma-local').profileStates['gemma-local'].outputSchemaVersion, 'gemma-schema-2');
 });
 
 test('scheduler skips pending/legacy policy without AI, then executes the saved local pair once per day', async () => {
@@ -85,7 +118,7 @@ test('scheduler skips pending/legacy policy without AI, then executes the saved 
   assert.equal(job.scope, 'daily');
   assert.equal((await waitForJob(state, job.id)).status, 'completed');
   assert.equal(calls.length, 2);
-  assert.ok(state.jobs[0].modelProfiles.some(p => p.id === 'gemma-local' && p.outputSchemaVersion === 'gemma-schema-1'));
+  assert.ok(state.jobs[0].modelProfiles.some(p => p.id === 'gemma-local' && p.outputSchemaVersion === 'gemma-schema-2'));
   assert.equal(await runDailyTick(store, registry, now), null);
   assert.equal(state.jobs.length, 1);
   assert.equal(calls.length, 2);

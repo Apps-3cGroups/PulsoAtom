@@ -1,3 +1,5 @@
+import { isProductConfusionIndicator } from '../product-confusion-policy.js';
+import { productPairProperties } from '../product-pairs.js';
 import { AppError } from '../errors.js';
 import { interactionTypes } from '../evaluator.js';
 
@@ -17,6 +19,11 @@ export function statusValueEvidenceSchema(variables, conversation) {
     required: ['status', 'value', 'reason', 'evidence_message_ids'] });
   const abstention = () => branch('no_evaluado', { type: 'null' }, false);
   const item = variable => {
+    if (isProductConfusionIndicator(variable.id)) {
+      const branches = [branch('evaluado', { type: 'integer', enum: [1] }, true), branch('evaluado', { type: 'integer', enum: [0] }, false), abstention()];
+      for (const b of branches) { Object.assign(b.properties, productPairProperties(messageIds)); b.required.push('product_pairs', 'product_scope_complete'); }
+      return { anyOf: branches };
+    }
     if (variable.type !== 'Descriptor') return { anyOf: [
       branch('evaluado', { type: 'integer', enum: [1] }, true),
       branch('evaluado', { type: 'integer', enum: [0] }, false), abstention(),

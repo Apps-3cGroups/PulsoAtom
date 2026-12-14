@@ -1,7 +1,7 @@
 import { Button, Descriptions, Tag } from 'antd';
 import { formatPriceCents } from '../services/priceEvidence';
 
-const sources = { fap: 'Faltantes de FA Procesos', 'onelake-price': 'Precio actual del catálogo', 'onelake-substitution': 'Sustitutos declarados del catálogo', 'branch-hours': 'Horarios de tblSucursales' };
+const sources = { 'onelake-product': 'Identidad del producto en el catálogo', fap: 'Faltantes de FA Procesos', 'onelake-price': 'Precio actual del catálogo', 'onelake-substitution': 'Sustitutos declarados del catálogo', 'branch-hours': 'Horarios de tblSucursales' };
 const origins = { automatic: 'Automática', manual: 'Validación manual', manual_search: 'Búsqueda manual' };
 export default function OneLakeConsultations({ consultations = [], clock, onShowMessage }) {
   if (!consultations.length) return null;
@@ -38,6 +38,7 @@ export default function OneLakeConsultations({ consultations = [], clock, onShow
               <Descriptions.Item label="Cierre en la fuente">{item.rawClosing || 'No disponible'}</Descriptions.Item>
               <Descriptions.Item label="Calidad del horario">{item.comparable ? 'Horario general comparable' : item.explanation || 'Pendiente de validación'}</Descriptions.Item>
             </>}
+            {query.integration === 'onelake-product' && <><Descriptions.Item label="Principio activo">{item.ingredient || 'Sin dato'}</Descriptions.Item><Descriptions.Item label="Concentración">{item.concentration || 'Sin dato'}</Descriptions.Item></>}
             {query.integration === 'onelake-price' && <Descriptions.Item label="Precio devuelto">{formatPriceCents(item.priceCents, query.response.currency || query.currency)}</Descriptions.Item>}
             {query.integration === 'onelake-substitution' && <Descriptions.Item label="Sustituto declarado">{item.substituteName || (item.substituteCode === '0' ? 'Sin sustituto declarado' : 'Sin confirmar')}{item.substituteCode && item.substituteCode !== '0' ? ` · Código ${item.substituteCode}` : ''}</Descriptions.Item>}
             {(item.substitutes || []).map((target, i) => <Descriptions.Item key={i} label="Destino / marca">{target.name} · {target.ownBrand || 'Marca sin confirmar'}</Descriptions.Item>)}

@@ -1,3 +1,4 @@
+import { isProductConfusionIndicator, supportsProductConfusionIndicator, productConfusionAvailability } from './product-confusion-policy.js';
 import { supportsCodeVariable } from './code-evaluator.js';
 import { supportsAiVariable } from './evaluator.js';
 import { isFapIndicator, supportsFapIndicator, fapAvailabilityReason } from './fap-indicators.js';
@@ -13,6 +14,11 @@ export function classificationOf(variable) {
 }
 
 export function catalogAvailability(variable) {
+  if (isProductConfusionIndicator(variable.id) && !variable.retired) {
+    const canActivate = supportsProductConfusionIndicator(variable);
+    return { status: canActivate ? 'available' : 'pending', canActivate, integration: 'onelake-product',
+      reason: canActivate ? productConfusionAvailability : 'Este indicador requiere fase 2, tipo Flag y método IA + código.' };
+  }
   if (isSubstitutionIndicator(variable.id) && !variable.retired) {
     const canActivate = supportsSubstitutionIndicator(variable);
     return { status: canActivate ? 'available' : 'pending', canActivate, integration: 'onelake-substitution',

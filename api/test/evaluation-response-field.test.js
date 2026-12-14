@@ -25,12 +25,12 @@ function fixture(evaluate) {
   const registry = new ModelRegistry(['clef-local', 'gemma-local'].map((id, index) => ({
     id, provider: 'gateway', model: index ? 'synthetic-gemma' : 'clef-flash', label: id, enabled: true,
     evaluator: { configured: true, toolKey: 'gemma', portalKey: 'portal-pulso', responseFormat: 'json_schema',
-      ...(index === 0 ? { outputSchemaVersion: 'clef-flash-schema-1', decisionInstructionsVersion: 'clef-flash-decisions-1' } : {}),
+      ...(index === 0 ? { outputSchemaVersion: 'clef-flash-schema-2', decisionInstructionsVersion: 'clef-flash-decisions-1' } : {}),
       maxTokens: 16000, temperature: 0, baseUrl: 'http://gateway.synthetic', timeoutMs: 180000,
       async evaluate(conversation, variables) {
         return { ...(index === 0 ? { decisionInstructionsVersion: 'clef-flash-decisions-1' } : {}),
           ...await evaluate(index, conversation, variables), model: index ? 'synthetic-gemma' : 'clef-flash',
-          ...(index === 0 ? { outputSchemaVersion: 'clef-flash-schema-1' } : {}) };
+          ...(index === 0 ? { outputSchemaVersion: 'clef-flash-schema-2' } : {}) };
       } },
   })));
   return { state, store, registry };
@@ -56,14 +56,14 @@ test('each retry records its own output field without duplicating results or cha
   assert.deepEqual(calls[0], [state.catalog.map(v => v.id), [state.catalog[1].id]]);
   assert.equal(calls[1].length, 1);
   assert.ok(attempts.every(a => a.actualModel === 'clef-flash'));
-  assert.ok(attempts.every(a => a.outputSchemaVersion === 'clef-flash-schema-1'));
+  assert.ok(attempts.every(a => a.outputSchemaVersion === 'clef-flash-schema-2'));
   assert.ok(attempts.every(a => a.decisionInstructionsVersion === 'clef-flash-decisions-1'));
   const evaluation = state.evaluations.find(e => e.profileId === 'clef-local');
   assert.equal(evaluation.model, 'clef-flash');
   assert.equal(evaluation.results.length, 2);
   assert.equal(new Set(evaluation.results.map(r => r.variableId)).size, 2);
   assert.equal(evaluation.modelConfiguration.configurationHash, profile.configurationHash);
-  assert.equal(evaluation.modelConfiguration.outputSchemaVersion, 'clef-flash-schema-1');
+  assert.equal(evaluation.modelConfiguration.outputSchemaVersion, 'clef-flash-schema-2');
   assert.equal(evaluation.modelConfiguration.decisionInstructionsVersion, 'clef-flash-decisions-1');
   assert.equal(evaluation.decisionInstructionsVersion, 'clef-flash-decisions-1');
   assert.equal(state.tasks.find(t => t.profile.id === 'clef-local').profileStates['clef-local'].decisionInstructionsVersion, 'clef-flash-decisions-1');
@@ -100,16 +100,16 @@ test('only the recognized decision instructions version from the configured Clef
 });
 
 test('Gemma schema provenance only records the known version matching the configured evaluator', async () => {
-  for (const outputSchemaVersion of ['gemma-schema-1', undefined, null, 'PRIVATE_SCHEMA', { text: 'PRIVATE_SCHEMA' }, 'clef-flash-schema-1']) {
+  for (const outputSchemaVersion of ['gemma-schema-2', undefined, null, 'PRIVATE_SCHEMA', { text: 'PRIVATE_SCHEMA' }, 'clef-flash-schema-2']) {
     const { state, store, registry } = fixture(() => ({}));
     state.settings.aiPolicy.primaryId = 'gemma-local';
     const gemma = registry.profiles.find(p => p.id === 'gemma-local');
     gemma.model = 'gemma-test';
-    gemma.evaluator.outputSchemaVersion = 'gemma-schema-1';
+    gemma.evaluator.outputSchemaVersion = 'gemma-schema-2';
     gemma.evaluator.evaluate = async (conversation, variables) => ({ model: gemma.model, outputSchemaVersion,
       results: results(conversation, variables) });
     assert.equal((await runEvaluationBatch(store, registry, { max: 1 })).status, 'completed');
-    const expected = outputSchemaVersion === 'gemma-schema-1' ? outputSchemaVersion : undefined;
+    const expected = outputSchemaVersion === 'gemma-schema-2' ? outputSchemaVersion : undefined;
     assert.equal(state.attempts[0].outputSchemaVersion, expected);
     assert.equal(state.evaluations[0].outputSchemaVersion, expected);
     assert.equal(state.tasks[0].profileStates['gemma-local'].outputSchemaVersion, expected);

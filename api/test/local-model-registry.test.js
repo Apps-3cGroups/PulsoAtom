@@ -54,20 +54,20 @@ test('local profiles default to the confirmed portal identity when no environmen
 test('Clef Flash output and decision instructions are versioned without changing the Gemma configuration hash', () => {
   const models = registry({ CLEF_MODEL: 'clef-flash' });
   const [clef, gemma] = models.list();
-  assert.equal(clef.outputSchemaVersion, 'clef-flash-schema-1');
+  assert.equal(clef.outputSchemaVersion, 'clef-flash-schema-2');
   assert.equal(clef.decisionInstructionsVersion, 'clef-flash-decisions-1');
   assert.equal(clef.configurationHash, digest(['gateway', 'clef-flash', 'http://gateway.example:9000', 180000,
     { toolKey: 'clef', portalKey: 'pulso-test', responseFormat: 'json_schema', maxTokens: 16000, temperature: 0,
-      outputSchemaVersion: 'clef-flash-schema-1', decisionInstructionsVersion: 'clef-flash-decisions-1' }]));
+      outputSchemaVersion: 'clef-flash-schema-2', decisionInstructionsVersion: 'clef-flash-decisions-1' }]));
   const previous = { ...clef, configurationHash: digest(['gateway', 'clef-flash', 'http://gateway.example:9000', 180000,
     { toolKey: 'clef', portalKey: 'pulso-test', responseFormat: 'json_schema', maxTokens: 16000, temperature: 0 }]) };
   assert.throws(() => models.resolve('clef-local', previous), { code: 'MODEL_CHANGED' });
   const beforeClarification = { ...clef, configurationHash: digest(['gateway', 'clef-flash', 'http://gateway.example:9000', 180000,
     { toolKey: 'clef', portalKey: 'pulso-test', responseFormat: 'json_schema', maxTokens: 16000, temperature: 0,
-      outputSchemaVersion: 'clef-flash-schema-1' }]) };
+      outputSchemaVersion: 'clef-flash-schema-2' }]) };
   assert.throws(() => models.resolve('clef-local', beforeClarification), { code: 'MODEL_CHANGED' });
   assert.equal(gemma.configurationHash, registry().list()[1].configurationHash);
-  assert.equal(gemma.outputSchemaVersion, 'gemma-schema-1');
+  assert.equal(gemma.outputSchemaVersion, 'gemma-schema-2');
   assert.ok(!Object.hasOwn(gemma, 'decisionInstructionsVersion'));
 });
 
@@ -78,7 +78,7 @@ test('Gemma initial output contract has a new identity even with frozen prompts 
     const historical = { ...current, evaluator: { ...current.evaluator } };
     delete historical.evaluator.outputSchemaVersion;
     const oldSnapshot = models.snapshot(historical), newSnapshot = models.snapshot(current);
-    assert.equal(newSnapshot.outputSchemaVersion, 'gemma-schema-1');
+    assert.equal(newSnapshot.outputSchemaVersion, 'gemma-schema-2');
     assert.notEqual(oldSnapshot.configurationHash, newSnapshot.configurationHash);
     assert.throws(() => models.resolve('gemma-local', oldSnapshot), { code: 'MODEL_CHANGED' });
     assert.equal(models.resolve('gemma-local', newSnapshot), current);
@@ -157,7 +157,7 @@ test('native decisions are explicit and do not change Gemma or legacy chat ident
   assert.notEqual(clef.configurationHash, chat[0].configurationHash);
   assert.equal(native.list()[1].configurationHash, chat[1].configurationHash);
   assert.equal(native.list()[1].configurationHash, digest(['gateway', 'gemma-synthetic', 'http://gateway.example:9000', 180000,
-    { toolKey: 'gemma', portalKey: 'pulso-test', responseFormat: 'json_schema', maxTokens: 16000, temperature: 0, outputSchemaVersion: 'gemma-schema-1' }]));
+    { toolKey: 'gemma', portalKey: 'pulso-test', responseFormat: 'json_schema', maxTokens: 16000, temperature: 0, outputSchemaVersion: 'gemma-schema-2' }]));
   assert.equal(registry({ CLEF_PROTOCOL: 'chat' }).list()[0].configurationHash, chat[0].configurationHash);
   assert.equal(native.resolve('clef-local').evaluator.protocol, 'systemone');
   assert.equal(asRegistry(native.resolve('clef-local').evaluator).list()[0].provider, 'gateway');
@@ -183,4 +183,12 @@ test('an existing saved chat profile is not reinterpreted by a newly added envir
   const bound = registry({ CLEF_PROTOCOL: 'systemone' }).forState(state);
   assert.equal(bound.list()[0].protocol, 'chat');
   assert.equal(bound.list()[0].configurationHash, registry().list()[0].configurationHash);
+});
+
+test('product extraction contract rejects schema-1 snapshots even with identical frozen prompts', () => {
+  const models = registry({ CLEF_MODEL: 'clef-flash' }).withRuntime({ 'clef-local': { promptText: 'Frozen', itemPrompts: {} }, 'gemma-local': { promptText: 'Frozen', itemPrompts: {} } });
+  for (const id of ['clef-local', 'gemma-local']) {
+    const current = models.resolve(id), historical = { ...current, evaluator: { ...current.evaluator, outputSchemaVersion: id === 'clef-local' ? 'clef-flash-schema-1' : 'gemma-schema-1' } };
+    assert.throws(() => models.resolve(id, models.snapshot(historical)), { code: 'MODEL_CHANGED' });
+  }
 });

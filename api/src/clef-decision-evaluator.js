@@ -1,3 +1,4 @@
+import { isProductConfusionIndicator } from './product-confusion-policy.js';
 import { createHash } from 'node:crypto';
 import { AppError } from './errors.js';
 import { systemInstructions, configurablePromptContract, catalogInstructions, interactionTypes, supportsAiVariable, validateEvaluation } from './evaluator.js';
@@ -93,7 +94,8 @@ export class ClefDecisionEvaluator {
     const invalid = (variable, rule, code = 'INVALID_AI_RESULT') => failures.set(variable.id,
       { variableId: variable.id, code, rules: [rule], message: 'No se obtuvo una decisión tipada válida para esta variable.' });
     for (const variable of variables) {
-      if (variable.id === 'productos_solicitados') set(variable, unavailable('El adaptador de decisiones no extrae listas de productos; esta variable requiere otra capacidad.'), { unavailabilityCode: 'unsupported_descriptor' });
+      if (isProductConfusionIndicator(variable.id)) set(variable, { ...unavailable('El adaptador de decisiones no extrae pares de productos; se requiere el contrato de extracción.'), product_pairs: [], product_scope_complete: false }, { unavailabilityCode: 'unsupported_product_extraction' });
+      else if (variable.id === 'productos_solicitados') set(variable, unavailable('El adaptador de decisiones no extrae listas de productos; esta variable requiere otra capacidad.'), { unavailabilityCode: 'unsupported_descriptor' });
       else if (conversation.messages.length > MAX_MESSAGES) set(variable, unavailable('La conversación supera los 254 mensajes admitidos para seleccionar evidencia completa. No se recortó el contenido.'), { unavailabilityCode: 'evidence_capacity_exceeded' });
     }
     const supported = variables.filter(v => !Object.hasOwn(raw, v.id));
