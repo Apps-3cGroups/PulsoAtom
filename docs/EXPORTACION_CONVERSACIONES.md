@@ -8,17 +8,17 @@ Desde Histórico de conversaciones y Búsqueda, **Exportar a Excel** prepara un 
 | --- | --- |
 | Resumen por asesor | Conversaciones, cobertura de evaluación, incidencias, positivos, refutaciones y pendientes, agrupados por país y asesor asignado. |
 | Conversaciones | Una fila por conversación: identificadores, país, asesor, nombre del cliente, canal, fechas locales y UTC, estado, contadores, evaluación y enlace a Pulso. |
-| Flags | Resultados habilitados o revisados de cada conversación, con tipo, estado efectivo, valor automático, motivo, evidencia, revisión humana y referencias de verificaciones guardadas. |
+| Flags | Únicamente flags detectados y vigentes de cada conversación, con tipo, estado efectivo, valor automático, motivo, evidencia, revisión humana y referencias de verificaciones guardadas. |
 | Criterios | Momento de generación, filtros, cantidades y definiciones para interpretar los datos. |
 
-El filtro de flag selecciona conversaciones; la hoja Flags contiene todos los resultados habilitados o revisados de esas conversaciones. No se consulta una fuente adicional de clientes ni se calculan clusters. Tampoco se ejecutan evaluaciones, OneLake ni el API de horarios al exportar.
+El filtro de flag selecciona conversaciones; la hoja Flags contiene solo sus flags detectados y vigentes, incluidos los positivos y los levantados por revisión humana. Los no detectados, pendientes, errores, resultados sin consenso, refutados e históricos no vigentes no generan filas. Una conversación sin flags vigentes permanece en Conversaciones y en el resumen, sin filas en Flags. No se consulta una fuente adicional de clientes ni se calculan clusters. Tampoco se ejecutan evaluaciones, OneLake ni el API de horarios al exportar.
 
 ## Interpretación
 
 - El asesor es el asignado en Atom; no se atribuye automáticamente cada hallazgo al autor de un mensaje si participaron varias personas.
 - El ID externo Atom identifica la conversación, no un cliente único.
 - Sin evaluación, los contadores de la conversación quedan vacíos. Tener una evaluación guardada no garantiza que ambos modelos hayan terminado: hay una columna específica de cobertura.
-- Los estados detectado, refutado, humano, histórico, pendiente, error y falta de consenso se distinguen. El valor automático guardado puede diferir del resultado efectivo tras una revisión humana.
+- La hoja Flags distingue detecciones automáticas y flags levantados por revisión humana. El valor automático guardado puede diferir del resultado efectivo tras una revisión humana. Los contadores de cobertura, pendientes y refutaciones permanecen en las hojas de resumen y conversaciones como contexto, sin añadirlos al listado de flags detectados.
 - El porcentaje de incidencias usa conversaciones con evaluación como denominador y queda vacío si no hay evaluaciones.
 - Textos superiores a la capacidad de una celda se abrevian con una indicación explícita; el enlace conserva acceso al detalle en Pulso. Los identificadores se escriben como texto para conservar ceros iniciales y precisión.
 - Las selecciones guardadas conservan su pertenencia, fecha y evaluación original. Los enlaces incluyen la selección o la vista de modelo cuando corresponde.

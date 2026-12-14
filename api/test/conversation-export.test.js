@@ -45,10 +45,56 @@ test('the XLSX includes every filtered row in list order regardless of paginatio
   assert.equal(result.conversations, expected.length); assert.ok(result.exposures.length);
   assert.deepEqual(book.worksheets.map(s => s.name), ['Resumen por asesor', 'Conversaciones', 'Flags', 'Criterios']);
   const summary = book.getWorksheet('Resumen por asesor');
-  let total = 0; for (let row = 2; row <= summary.rowCount; row++) total += value(summary, row, 'Conversaciones');
+  let total = 0, detected = 0; for (let row = 2; row <= summary.rowCount; row++) {
+    total += value(summary, row, 'Conversaciones');
+    detected += ['Flags críticos', 'Flags menores', 'Positivos'].reduce((sum, title) => sum + value(summary, row, title), 0);
+  }
   assert.equal(total, expected.length);
+  const flags = book.getWorksheet('Flags');
+  assert.equal(result.flags, detected); assert.equal(flags.rowCount - 1, detected);
+  for (let row = 2; row <= flags.rowCount; row++) assert.equal(value(flags, row, 'Flag vigente'), 'Sí');
   assert.equal(book.getWorksheet('Conversaciones').views[0].state, 'frozen');
   const link = value(book.getWorksheet('Conversaciones'), 2, 'Enlace a Pulso'); assert.match(link.hyperlink, /^https:\/\/portal.example.test\/customPulso\/conversacion\//);
+});
+test('one detected cancellation exports one flag, omitting absent, pending, disputed and refuted results', async () => {
+  const { state } = fixture(), c = state.conversations.find(c => c.evaluationId);
+  state.conversations = [c]; state.reviews = []; state.verdicts = [];
+  const pair = state.evaluations.filter(e => e.conversationId === c.id);
+  assert.equal(pair.length, 2);
+  for (const e of pair) for (const result of e.results) Object.assign(result, { status: 'evaluado', value: 0, evidence: [] });
+  const set = (id, values) => pair.forEach((e, index) => {
+    const result = e.results.find(r => r.variableId === id); assert.ok(result, id);
+    Object.assign(result, { value: values[index], status: values[index] === null ? 'no_evaluado' : 'evaluado' });
+  });
+  set('cliente_cancelo_pedido', [1, 1]);
+  set('asistente_no_respondio_ultimo_mensaje', [1, 0]);
+  set('asistente_falto_al_respeto', [1, 1]);
+  set('cliente_molesto', [null, null]);
+  state.reviews.push({ id: 'refuted-test', conversationId: c.id, evaluationId: c.evaluationId, variableId: 'asistente_falto_al_respeto', action: 'refutar', createdAt: '2026-12-14T20:00:00Z' });
+  const { book, result } = await generated(state);
+  const flags = book.getWorksheet('Flags');
+  assert.equal(result.flags, 1); assert.equal(flags.rowCount, 2);
+  assert.equal(value(flags, 2, 'Código flag'), 'cliente_cancelo_pedido');
+  assert.equal(value(flags, 2, 'Estado del flag'), 'Detectado');
+  assert.equal(value(book.getWorksheet('Conversaciones'), 2, 'Flags vigentes'), 'Canceló pedido');
+  assert.deepEqual(book.worksheets.map(s => s.name), ['Resumen por asesor', 'Conversaciones', 'Flags', 'Criterios']);
+
+  // A human finding remains reportable even when it was not detected automatically.
+  set('asistente_no_respondio_ultimo_mensaje', [0, 0]);
+  state.reviews.push({ id: 'human-test', conversationId: c.id, evaluationId: c.evaluationId, variableId: 'asistente_no_respondio_ultimo_mensaje', action: 'levantar',
+    evidence: { messageId: c.messages[0].id, quote: 'Evidencia sintética de revisión humana' }, createdAt: '2026-12-14T20:00:00Z' });
+  const lifted = await generated(state), liftedFlags = lifted.book.getWorksheet('Flags');
+  assert.equal(lifted.result.flags, 2);
+  const humanRow = Array.from({ length: 2 }, (_, i) => i + 2).find(row => value(liftedFlags, row, 'Código flag') === 'asistente_no_respondio_ultimo_mensaje');
+  assert.equal(value(liftedFlags, humanRow, 'Estado del flag'), 'Levantado por revisión humana');
+  assert.equal(value(liftedFlags, humanRow, 'Valor automático guardado'), 0);
+  assert.match(value(liftedFlags, humanRow, 'Evidencia guardada'), /Evidencia sintética/);
+
+  state.reviews = [];
+  for (const e of pair) for (const r of e.results) Object.assign(r, { status: 'evaluado', value: 0 });
+  const empty = await generated(state);
+  assert.equal(empty.result.flags, 0); assert.equal(empty.book.getWorksheet('Flags').rowCount, 1);
+  assert.equal(empty.book.getWorksheet('Conversaciones').rowCount, 2);
 });
 test('country, date basis, advisor, text, flags, classification and evaluation filters match the screen', async () => {
   const { state } = fixture(), c = state.conversations.find(c => c.evaluationId && c.country === 'HN');
