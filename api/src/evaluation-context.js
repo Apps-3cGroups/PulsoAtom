@@ -70,6 +70,20 @@ export function evaluationExposures(userId, evaluations, { createdAt = new Date(
   }
   return [...exposures.values()];
 }
+
+// Shared by navigation and file downloads: exports retain this small audit
+// snapshot until delivery, rather than marking a cancelled export as viewed.
+export function navigationExposures(state, userId, conversations, profileId) {
+  const selection = evaluationSelectionContext(state);
+  const evaluations = conversations.map(c => {
+    const stored = selectedStoredEvaluation(state, c, profileId, selection);
+    const evaluation = stored?.sourceHash ? stored : selectedEvaluation(state, c, profileId, selection);
+    if (!evaluation) return null;
+    return evaluation.sourceHash ? evaluation : { ...evaluation, sourceHash: sourceFingerprint(c),
+      catalogVersions: evaluation.catalogVersions.map(v => ({ ...v, active: evaluation.results.some(r => r.variableId === v.id) })) };
+  }).filter(Boolean);
+  return evaluationExposures(userId, evaluations);
+}
 export function exposeEvaluations(state, userId, evaluations) {
   const exposures = evaluationExposures(userId, evaluations);
   if (!exposures.length) return;

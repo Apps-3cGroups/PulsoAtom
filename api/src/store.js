@@ -639,6 +639,13 @@ export class AtomHistoryStore {
     ]);
     return this.attachFapVerification(this.attach(state, source));
   }
+  async readExportConversations(conversationIds) {
+    if (!this.base.readNavigation) return this.readWithConversations({ fresh: true, conversationIds });
+    const [state, source] = await Promise.all([
+      this.base.readNavigation(conversationIds), this.reader.read({ fresh: true, conversationIds }),
+    ]);
+    return this.attachFapVerification(this.attach(state, source));
+  }
   async readWithConversations({ fresh = false, conversationIds } = {}) {
     const [state, source] = await Promise.all([this.base.read(), this.reader.read({ fresh, ...(conversationIds !== undefined ? { conversationIds } : {}) })]);
     return this.attachFapVerification(this.attach(state, source));

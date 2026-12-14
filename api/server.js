@@ -42,5 +42,5 @@ const server = app.listen(config.port, config.host, () => {
 });
 for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
   stopScheduler();
-  server.close(async () => { await store.close(); await Promise.all([identity?.close(), businessHours?.close()]); process.exit(0); });
+  server.close(async () => { await app.locals.conversationExports.close(); await store.close(); await Promise.all([identity?.close(), businessHours?.close()]); process.exit(0); });
 });
