@@ -1,3 +1,5 @@
+import { supportsProductConfusionIndicator } from './product-confusion-policy.js';
+import { productConfusionChecklistResult } from './product-confusion-review.js';
 import { flagTypeId } from './flag-types.js';
 import { conversationTimezone } from './conversation-timezone.js';
 import { config } from './config.js';
@@ -68,7 +70,7 @@ export function evaluationCompletion(evaluation, variables, profileView = false)
   if (reviews.some(r => ['pending', 'running'].includes(r.status))) return 'review_pending';
   if (technicalError || reviews.some(r => ['partial', 'failed'].includes(r.status)) || (!reviews.length && evaluation.partial)) return 'partial';
   const requiresTwoModels = !profileView && variables.some(v => v.enabledInEvaluation && v.classification
-    && !['fap', 'onelake-price', 'onelake-substitution'].includes(v.result.integration) && ['IA', 'IA + código'].includes(v.method));
+    && !['fap', 'onelake-price', 'onelake-substitution', 'onelake-product'].includes(v.result.integration) && ['IA', 'IA + código'].includes(v.method));
   if (requiresTwoModels && !evaluation.dual) return 'review_pending';
   return 'evaluated';
 }
@@ -90,8 +92,10 @@ export function conversationView(state, conversation, context = viewContext(stat
     const price = !context.profileId && ref.active && supportsPriceIndicator(definition);
     const substitution = !context.profileId && ref.active && supportsSubstitutionIndicator(definition);
     const fap = !context.profileId && ref.active && supportsFapIndicator(definition);
-    const external = price || fap || substitution;
-    const result = substitution ? substitutionChecklistResult({ variable: definition, conversation, evaluation, reviews: state.substitutionReviews })
+    const product = !context.profileId && ref.active && supportsProductConfusionIndicator(definition);
+    const external = price || fap || substitution || product;
+    const result = product ? productConfusionChecklistResult({ variable: definition, conversation, evaluation, reviews: state.productConfusionReviews })
+      : substitution ? substitutionChecklistResult({ variable: definition, conversation, evaluation, reviews: state.substitutionReviews })
       : price ? priceChecklistResult({ variable: definition, conversation, evaluation, reviews: state.priceReviews })
       : fap ? fapChecklistResult({ variable: definition, conversation, evaluation,
       checks: state.fapShortageReviews, mappings: state.advisorMappings })

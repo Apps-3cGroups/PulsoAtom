@@ -1,14 +1,17 @@
+import { productPairProperties } from './product-pairs.js';
+import { isProductConfusionIndicator } from './product-confusion-policy.js';
 import { AppError } from './errors.js';
 import { evaluationInput, evaluationInstructions, interactionTypes, supportsAiVariable, validateEvaluation } from './evaluator.js';
 
 // Keep Gemini's response grammar constant-size. Repeating one schema branch per
 // checklist item can exceed the provider's structured-output complexity limit.
 // The common validator still enforces each variable's actual type and evidence.
-export function geminiEvaluationSchema() {
+export function geminiEvaluationSchema(variables = []) {
   const item = (status, value, minEvidence, maxEvidence) => ({
     type: 'object', additionalProperties: false,
     properties: {
       variableId: { type: 'string' },
+      ...(variables.some(v => isProductConfusionIndicator(v.id)) ? productPairProperties() : {}),
       status: { type: 'string', enum: [status] },
       value,
       reason: { type: 'string', minLength: 1, maxLength: 1000 },
@@ -70,7 +73,7 @@ export class GeminiEvaluator {
         headers: { 'x-goog-api-key': this.apiKey, 'Content-Type': 'application/json' },
         body: JSON.stringify({ systemInstruction: { parts: [{ text: evaluationInstructions }] },
           contents: [{ role: 'user', parts: [{ text: evaluationInput(conversation, variables, options) }] }],
-          generationConfig: { responseMimeType: 'application/json', responseJsonSchema: geminiEvaluationSchema() } }),
+          generationConfig: { responseMimeType: 'application/json', responseJsonSchema: geminiEvaluationSchema(variables) } }),
       });
     } catch { throw new AppError(502, 'No se pudo contactar Gemini dentro del tiempo permitido.', 'AI_UNAVAILABLE'); }
     if (!response.ok) throw new AppError(502, `Gemini rechazó la solicitud (HTTP ${response.status}).`, [408, 429].includes(response.status) || response.status >= 500 ? 'AI_TRANSIENT' : 'AI_CONFIGURATION');

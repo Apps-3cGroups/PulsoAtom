@@ -27,7 +27,7 @@ function responseEvidence(integration, result) {
   const fields = integration === 'fap' ? ['recordId', 'product', 'regionalProductCode', 'branch', 'enteredAt']
     : integration === 'branch-hours' ? ['id', 'country', 'countryId', 'unit', 'code', 'name', 'active', 'administrative', 'rawOpening', 'rawClosing', 'opening', 'closing', 'comparable', 'reason', 'explanation']
     : ['unit', 'code', 'localCode', 'name', 'presentation', 'purchaseUnit', 'fractionUnit', 'price', 'active',
-      'substituteCode', 'substituteName', 'substituted'];
+      'substituteCode', 'substituteName', 'substituted', 'ingredient', 'concentration', 'publicPresentation'];
   return { complete: integration === 'fap' ? result.complete === true : Array.isArray(rows) && result.truncated === false,
     truncated: result.truncated === true, count: Array.isArray(rows) ? rows.length : null,
     scannedCount: result.scannedCount, currency: result.currency,

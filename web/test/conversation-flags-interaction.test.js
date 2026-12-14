@@ -313,3 +313,32 @@ test('tipo personalizado aparece con su nombre e ícono en la conversación', as
   assert.match(group.querySelector('.message-flag-source').textContent, /Oportunidad comercial/);
   assert.ok(group.querySelector('[role="img"][aria-label="Oportunidad comercial"] svg'));
 });
+
+for (const status of ['difference', 'matches', 'pending']) test(`producto ${status}: abre la evidencia del checklist y salta a ambos mensajes originales`, async () => {
+  const value = fixture(false), base = value.variables[0], pending = status === 'pending', positive = status === 'difference';
+  Object.assign(base, { id: 'asistente_confundio_producto', name: 'Confundió el producto', phase: 2, method: 'IA + código',
+    classification: 'normal', kind: positive ? 'normal' : null, effective: positive, dualDetected: false, automaticFlagVisible: positive });
+  base.result = { status: pending ? 'no_evaluado' : 'evaluado', value: pending ? null : positive ? 1 : 0, integration: 'onelake-product',
+    reason: 'Comparación guardada.', comparison: { codeOnly: true, cells: [] }, evidence: positive ? value.messages.slice(0, 2).map(m => ({ messageId: m.id, quote: m.text })) : [],
+    verification: { cases: [{ pair: { requested_product: 'Producto 5 mg', responded_product: 'Producto 10 mg' },
+      requested: { name: 'Producto 5 mg', code: '1001', localCode: '1', concentration: '5 mg' }, responded: { name: 'Producto 10 mg', code: '1002', localCode: '2', concentration: '10 mg' },
+      value: pending ? null : positive ? 1 : 0, reason: 'Comparación guardada.', requestIds: ['original-query', 'response-query'],
+      evidence: value.messages.slice(0, 2).map(m => ({ messageId: m.id, quote: m.text })) }] } };
+  await render(value);
+  if (positive) await click(document.querySelector('[aria-label="Ver revisión de Confundió el producto"]'));
+  else {
+    await click([...document.querySelectorAll('button')].find(b => b.textContent === 'Checklist'));
+    await click([...document.querySelectorAll('.checklist-summary-row')].find(b => b.textContent.includes('Confundió el producto')));
+  }
+  let section = document.querySelector('.ant-drawer [aria-label="Comparación de productos"]');
+  assert.ok(section); assert.match(section.textContent, /Producto 5 mg/); assert.match(section.textContent, /response-query/);
+  assert.match(section.textContent, pending ? /Pendiente de verificar/ : positive ? /Confusión confirmada/ : /Sin confusión confirmada/);
+  const buttons = [...section.querySelectorAll('button')].filter(b => b.textContent === 'Ver mensaje en la conversación');
+  await click(buttons[0]); assert.deepEqual(highlighted(), ['one']); assert.equal(scrolls.at(-1), 'message-one');
+  // Reopen the flag after the source navigation closes the details drawer.
+  await click([...document.querySelectorAll('button')].find(b => b.textContent === 'Checklist'));
+  await click([...document.querySelectorAll('.checklist-summary-row')].find(b => b.textContent.includes('Confundió el producto')));
+  section = document.querySelector('.ant-drawer [aria-label="Comparación de productos"]');
+  await click([...section.querySelectorAll('button')].filter(b => b.textContent === 'Ver mensaje en la conversación')[1]);
+  assert.deepEqual(highlighted(), ['two']); assert.equal(scrolls.at(-1), 'message-two');
+});

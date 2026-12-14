@@ -1,3 +1,4 @@
+import { isProductConfusionIndicator } from './product-confusion-policy.js';
 import { conversationTimezone } from './conversation-timezone.js';
 import { config } from './config.js';
 import { randomUUID } from 'node:crypto';
@@ -20,7 +21,7 @@ export function sampleVariables(state, sample) {
     return v;
   });
 }
-const isFlag = v => v.type === 'Flag' && !isFapIndicator(v.id) && !isPriceIndicator(v.id) && !isSubstitutionIndicator(v.id) && ['IA', 'IA + código'].includes(v.method);
+const isFlag = v => v.type === 'Flag' && !isFapIndicator(v.id) && !isPriceIndicator(v.id) && !isSubstitutionIndicator(v.id) && !isProductConfusionIndicator(v.id) && ['IA', 'IA + código'].includes(v.method);
 export function sampleSummary(state, sample, userId) {
   const job = state.jobs.find(j => j.id === sample.jobId);
   return { id: sample.id, name: sample.name, createdAt: sample.createdAt, demo: sample.demo,

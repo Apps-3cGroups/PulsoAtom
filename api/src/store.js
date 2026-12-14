@@ -1,3 +1,5 @@
+import { ProductConfusionVerificationStore } from './product-confusion-verification-store.js';
+import { isProductConfusionIndicator } from './product-confusion-policy.js';
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
 import mysql from 'mysql2/promise';
@@ -124,6 +126,7 @@ export class MysqlStore {
     this.advisorMappings = new AdvisorMappingStore(this.pool);
     this.fapShortagePilot = new FapShortagePilotStore(this.pool);
     this.priceVerifications = new PriceVerificationStore(this.pool);
+    this.productConfusionVerifications = new ProductConfusionVerificationStore(this.pool);
     this.substitutionVerifications = new SubstitutionVerificationStore(this.pool);
     this.oneLakeQueries = new OneLakeFlagQueryStore(this.pool);
   }
@@ -475,6 +478,7 @@ export class MysqlStore {
       }
       for (const key of ['settings', 'metadata']) if (JSON.stringify(previous[key]) !== JSON.stringify(draft[key])) await connection.execute('INSERT INTO portal_settings (id, payload) VALUES (?, ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload)', [key, JSON.stringify(draft[key])]);
       if (draft.fapAutomaticChecks?.length) await this.fapShortagePilot.enqueueAutomatic(connection, draft.fapAutomaticChecks);
+      if (draft.productConfusionAutomaticChecks?.length) await this.productConfusionVerifications.enqueue(connection, draft.productConfusionAutomaticChecks);
       if (draft.priceAutomaticChecks?.length) await this.priceVerifications.enqueue(connection, draft.priceAutomaticChecks);
       if (draft.substitutionAutomaticChecks?.length) await this.substitutionVerifications.enqueue(connection, draft.substitutionAutomaticChecks);
       await connection.commit(); return result;
@@ -490,6 +494,9 @@ export class AtomHistoryStore {
   get advisorMappings() { return this.base.advisorMappings; }
   get fapShortagePilot() { return this.base.fapShortagePilot; }
   get supportsAutomaticFap() { return !!this.fapShortagePilot; }
+  get productConfusionVerifications() { return this.base.productConfusionVerifications; }
+  get supportsAutomaticProductConfusion() { return !!this.productConfusionVerifications; }
+  wakeAutomaticProductConfusion() { this.automaticProductConfusionWorker?.wake(); }
   get priceVerifications() { return this.base.priceVerifications; }
   get supportsAutomaticPrices() { return !!this.priceVerifications; }
   wakeAutomaticPrices() { this.automaticPriceWorker?.wake(); }
@@ -533,6 +540,12 @@ export class AtomHistoryStore {
     return {
       ...worker,
       supportsAutomaticFap: this.supportsAutomaticFap,
+      supportsAutomaticPrices: this.supportsAutomaticPrices,
+      wakeAutomaticPrices: () => this.wakeAutomaticPrices(),
+      supportsAutomaticSubstitutions: this.supportsAutomaticSubstitutions,
+      wakeAutomaticSubstitutions: () => this.wakeAutomaticSubstitutions(),
+      supportsAutomaticProductConfusion: this.supportsAutomaticProductConfusion,
+      wakeAutomaticProductConfusion: () => this.wakeAutomaticProductConfusion(),
       wakeAutomaticFap: () => this.wakeAutomaticFap(),
       readWithConversations: async ({ fresh = false, conversationIds } = {}) => {
         const [state, source] = await Promise.all([worker.read(), this.reader.read({ fresh, ...(conversationIds !== undefined ? { conversationIds } : {}) })]);
@@ -577,7 +590,7 @@ export class AtomHistoryStore {
     ]);
     if (searchMatches) state.searchMatches = searchMatches;
     const evaluatedIds = new Set(state.evaluations.map(e => e.conversationId));
-    const fapIds = new Set(state.evaluations.filter(e => e.catalogVersions?.some(ref => ref.active && (isFapIndicator(ref.id) || isPriceIndicator(ref.id) || isSubstitutionIndicator(ref.id)))).map(e => e.conversationId));
+    const fapIds = new Set(state.evaluations.filter(e => e.catalogVersions?.some(ref => ref.active && (isFapIndicator(ref.id) || isPriceIndicator(ref.id) || isSubstitutionIndicator(ref.id) || isProductConfusionIndicator(ref.id)))).map(e => e.conversationId));
     source.conversations = await this.reader.hydrateOverview(source.conversations, evaluatedIds, fapIds);
     if (activeOnly) state.jobs = [...new Map([...state.jobs, ...scheduling.jobs].map(j => [j.id, j])).values()];
     const attached = await this.attachFapVerification(this.attach(state, source));
@@ -633,15 +646,17 @@ export class AtomHistoryStore {
   async attachFapVerification(state) {
     const ids = state.conversations.map(c => c.id);
     if (!ids.length) return state;
-    const [checks, mappings, prices, substitutions] = await Promise.all([
+    const [checks, mappings, prices, substitutions, products] = await Promise.all([
       this.fapShortagePilot?.readForConversations?.(ids) || [], this.advisorMappings?.list?.() || [],
       this.priceVerifications?.readForConversations?.(ids) || [],
       this.substitutionVerifications?.readForConversations?.(ids) || [],
+      this.productConfusionVerifications?.readForConversations?.(ids) || [],
     ]);
     state.fapShortageReviews = checks;
     state.advisorMappings = mappings;
     state.priceReviews = prices;
     state.substitutionReviews = substitutions;
+    state.productConfusionReviews = products;
     return state;
   }
   attach(state, source) {
@@ -666,7 +681,7 @@ export class AtomHistoryStore {
     return this.base.transaction(state => fn(this.attach(state, source)));
   }
   async close() {
-    await Promise.all([this.automaticFapWorker?.stop(), this.automaticPriceWorker?.stop(), this.automaticSubstitutionWorker?.stop()]);
+    await Promise.all([this.automaticFapWorker?.stop(), this.automaticPriceWorker?.stop(), this.automaticSubstitutionWorker?.stop(), this.automaticProductConfusionWorker?.stop()]);
     await Promise.all([this.base.close(), this.reader.close()]);
   }
 }

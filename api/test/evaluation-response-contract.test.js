@@ -19,7 +19,7 @@ test('schema advertises existing reason/evidence limits and instructions are sep
   const schema = evaluationSchema([variable]).properties.results.properties[flagged].properties;
   assert.deepEqual(schema.reason, { type: 'string', minLength: 1, maxLength: 1000 });
   assert.equal(schema.evidence_message_ids.minItems, 0); assert.equal(schema.evidence_message_ids.maxItems, 3);
-  assert.equal(PROMPT_VERSION, 'pulso-audit-v5-contract-2');
+  assert.equal(PROMPT_VERSION, 'pulso-audit-v5-contract-3');
   assert.match(evaluationInstructions, /no vacío ni solo espacios/);
   assert.match(evaluationInstructions, /No rellenes todo con 0 ni con no_evaluado/);
 });
