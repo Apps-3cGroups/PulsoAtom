@@ -85,7 +85,7 @@ export async function writeConversationWorkbook({ stream, conversations, metadat
       const url = new URL(`${metadata.basePath}/conversacion/${encodeURIComponent(c.id)}`, metadata.origin);
       for (const key of ['reviewSelection', 'modelProfileId']) if (metadata.query[key]) url.searchParams.set(key, metadata.query[key]);
       const link = { text: 'Abrir conversación', hyperlink: url.href };
-      const marks = c.variables.filter(v => v.effective);
+      const marks = c.variables.filter(v => v.classification && v.effective);
       conversationSheet.add([String(c.id), c.sourceId || '', c.countryName, c.country, String(c.agent.id), c.agent.name, c.client.name, c.channel,
         asDate(c.displayDate), c.dateBasis === 'started' ? 'Inicio' : 'Actividad / selección', timezone, localDate(c.startedAt, timezone), localDate(c.activityAt, timezone), asDate(c.startedAt), asDate(c.activityAt),
         c.sourceState || (c.completed ? 'Cerrada' : 'Abierta'), labels[c.evaluationStatus] || (c.evaluated ? 'Evaluada' : 'Pendiente'), yes(c.bothModelsComplete), yes(c.sourceChanged),
@@ -95,7 +95,7 @@ export async function writeConversationWorkbook({ stream, conversations, metadat
       group.total++; group.evaluated += Number(c.evaluated); group.complete += Number(c.bothModelsComplete); group.incidents += Number(c.p1 > 0 || c.p2 > 0);
       for (const [field, value] of [['critical', c.p1], ['normal', c.p2], ['positive', c.positive], ['refuted', c.refuted], ['human', c.human], ['pending', c.pendingFlags]]) group[field] += value || 0;
       groups.set(key, group);
-      for (const v of c.variables.filter(v => v.classification && (v.enabledInEvaluation || v.review))) {
+      for (const v of marks) {
         const reviewedEvidence = v.review?.evidence;
         const evidence = [...(v.result.evidence || []), ...(Array.isArray(reviewedEvidence) ? reviewedEvidence : reviewedEvidence ? [reviewedEvidence] : [])];
         const review = v.review || v.verdict;
@@ -116,16 +116,16 @@ export async function writeConversationWorkbook({ stream, conversations, metadat
     summary.autoFilter = { from: { row: 1, column: 1 }, to: { row: groups.size + 1, column: summaryColumns.length } }; summary.commit();
     conversationSheet.finish(); flagsSheet.finish();
     const info = rollingSheet('Criterios', columns([['Campo', 38], ['Valor / explicación', 110]]));
-    info.add(['Generado (UTC)', metadata.generatedAt]); info.add(['Conversaciones exportadas', count]); info.add(['Resultados de flags', flagCount]);
+    info.add(['Generado (UTC)', metadata.generatedAt]); info.add(['Conversaciones exportadas', count]); info.add(['Flags detectados y vigentes', flagCount]);
     info.add(['Vista', metadata.search ? 'Búsqueda de conversaciones' : 'Histórico de conversaciones']);
     for (const [key, value] of Object.entries(metadata.filters)) info.add([key, String(value)]);
     info.add(['Alcance', 'Todas las conversaciones que coinciden con los filtros al iniciar la exportación, en el orden del listado. La paginación no limita el archivo.']);
-    info.add(['Detalle de flags', 'Se incluyen todos los flags habilitados y revisados de cada conversación seleccionada. El filtro de flag selecciona conversaciones.']);
+    info.add(['Detalle de flags', 'La hoja Flags contiene únicamente los flags detectados y vigentes de cada conversación seleccionada, incluidos los positivos y los levantados por revisión humana. El filtro de flag selecciona conversaciones.']);
     info.add(['Asesor asignado', 'Agrupación por el asesor asignado en Atom. No atribuye automáticamente cada hallazgo al autor de un mensaje cuando participaron varias personas.']);
     info.add(['Pendientes', 'Una conversación sin evaluación conserva sus contadores vacíos. Un resultado pendiente o sin consenso no equivale a un flag descartado.']);
     info.add(['Con evaluación', 'Tiene una evaluación guardada; puede ser parcial. La columna Ambos modelos completos muestra la cobertura completa.']);
     info.add(['% con incidencias', 'Conversaciones con flags críticos o menores vigentes divididas entre conversaciones con evaluación. Sin evaluaciones, el porcentaje queda vacío.']);
-    info.add(['Flags vigentes', 'Respeta el resultado operativo y las revisiones humanas del portal. Refutaciones, positivos y detecciones históricas se distinguen del resto.']);
+    info.add(['Flags vigentes', 'Respeta el resultado operativo y las revisiones humanas del portal. Los no detectados, pendientes, errores, resultados sin consenso, refutados e históricos no vigentes no generan filas en la hoja Flags.']);
     info.add(['Valor automático guardado', 'Valor original de la evaluación. Para analizar incidencias usa Estado del flag y Flag vigente, que consideran consenso y revisión humana.']);
     info.add(['Datos disponibles', 'Datos y evidencias ya guardados en Pulso/Atom. No ejecuta modelos, OneLake ni el API de horarios. El ID externo Atom identifica la conversación.']);
     info.add(['Textos extensos', 'Los textos que exceden la capacidad de una celda se identifican como abreviados; el enlace abre la información en Pulso.']);

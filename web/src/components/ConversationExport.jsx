@@ -65,7 +65,7 @@ export default function ConversationExport({ query, search, total, disabled }) {
   return <section className="conversation-export" aria-label="Exportar conversaciones">
     <Space wrap>
       <Button icon={<DownloadOutlined />} onClick={start} loading={busy || preparing} disabled={disabled || !total || busy || preparing}>Exportar a Excel</Button>
-      <Typography.Text type="secondary">Incluye las {total || 0} conversaciones filtradas de todas las páginas y sus flags.</Typography.Text>
+      <Typography.Text type="secondary">Incluye las {total || 0} conversaciones filtradas de todas las páginas y sus flags detectados y vigentes.</Typography.Text>
       {preparing && <Button onClick={cancel} disabled={busy}>Cancelar exportación</Button>}
       {job?.status === 'ready' && <Button onClick={retryDownload} disabled={busy}>Descargar de nuevo</Button>}
     </Space>
