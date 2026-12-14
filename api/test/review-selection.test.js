@@ -7,6 +7,9 @@ import { applyReviewSelection, publicReviewSelection } from '../src/review-selec
 import { conversationView, filteredConversations, listQuerySchema } from '../src/domain.js';
 import { AtomHistoryStore } from '../src/store.js';
 import { createApp } from '../src/app.js';
+import { PassThrough } from 'node:stream';
+import ExcelJS from 'exceljs';
+import { generateConversationExport } from '../src/conversation-export.js';
 
 function fixture() {
   const state = createState(true);
@@ -48,6 +51,23 @@ test('fixed selection pins membership, original pair and date without mutating c
   assert.equal(startedQuery[0].dateBasis, 'activity');
   assert.equal(filteredConversations(selected, listQuerySchema.parse({ country: 'ZZ' })).length, 0);
   assert.deepEqual(state, before);
+});
+
+test('Excel preserves a fixed review selection and its original evaluation links', async () => {
+  const { state, conversation, first } = fixture();
+  conversation.activityDate = '2026-12-14';
+  const stream = new PassThrough(), chunks = []; stream.on('data', chunk => chunks.push(chunk));
+  const query = listQuerySchema.parse({ reviewSelection: 'review-fixture', from: '2026-11-17', to: '2026-11-19' });
+  const result = await generateConversationExport({ store: { readExportConversations() { throw new Error('A saved selection must use its pinned snapshot'); } },
+    readInitial: async () => applyReviewSelection(structuredClone(state), query.reviewSelection), query, search: false,
+    config: { origin: 'https://portal.example.test', basePath: '/pulsoAtom', timezone: 'America/Tegucigalpa' }, userId: 'test-user',
+    stream, signal: new AbortController().signal, onProgress() {} });
+  const book = new ExcelJS.Workbook(); await book.xlsx.load(Buffer.concat(chunks));
+  const sheet = book.getWorksheet('Conversaciones'), cell = title => sheet.getCell(2, sheet.getRow(1).values.indexOf(title)).value;
+  assert.equal(result.conversations, 1); assert.equal(cell('ID conversación'), conversation.id);
+  assert.equal(cell('ID evaluación'), first.id);
+  assert.equal(cell('Fecha usada por el filtro').toISOString(), '2026-11-18T00:00:00.000Z');
+  assert.match(cell('Enlace a Pulso').hyperlink, /reviewSelection=review-fixture/);
 });
 
 test('changed source remains visible and original hashes are never relabeled', () => {

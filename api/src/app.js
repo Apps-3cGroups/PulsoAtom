@@ -1,3 +1,4 @@
+import { mountConversationExports } from './conversation-export-routes.js';
 import { mountFlagTypes, flagTypes, assignFlagType, flagTypeId } from './flag-types.js';
 import { mountAccessAccounts, readAccountByEmail, normalizeEmail } from './access-accounts.js';
 import { mountAutomationRoutes } from './automation-routes.js';
@@ -22,7 +23,7 @@ import { matchesSomos3cPassword } from './identity.js';
 import { mountTdRoutes } from './td-routes.js';
 import { registryFromEnv, asRegistry } from './model-registry.js';
 import { mountModelRoutes } from './model-routes.js';
-import { selectedEvaluation, selectedStoredEvaluation, evaluationSelectionContext, evaluationExposures, exposeEvaluations, sourceFingerprint } from './evaluation-context.js';
+import { navigationExposures, sourceFingerprint } from './evaluation-context.js';
 import { normalizeBasePath } from './basePath.js';
 import { catalogAvailability, currentCatalog } from './catalog-presentation.js';
 import { conversationDailyMetrics } from './daily-metrics.js';
@@ -304,26 +305,20 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     });
     res.json({ item });
   });
-  const expose = async (state, userId, conversations, profileId) => {
-    const selection = evaluationSelectionContext(state);
-    const evaluations = conversations.map(c => {
-      const stored = selectedStoredEvaluation(state, c, profileId, selection);
-      // Legacy answers without a source hash still need the projected results
-      // to retain exactly which variables the previous exposure path recorded.
-      const e = stored?.sourceHash ? stored : selectedEvaluation(state, c, profileId, selection);
-      if (!e) return null;
-      // Viewing a legacy prediction can bias a later review even when its original
-      // input cannot be proven equivalent. Track exposure conservatively, without
-      // promoting the legacy evaluation into the comparable cohort.
-      return e.sourceHash ? e : { ...e, sourceHash: sourceFingerprint(c),
-        catalogVersions: e.catalogVersions.map(v => ({ ...v, active: e.results.some(r => r.variableId === v.id) })) };
-    }).filter(Boolean);
-    if (evaluations.length) {
-      if (store.recordExposures) {
-        await store.recordExposures(evaluationExposures(userId, evaluations));
-      } else await store.transaction(s => exposeEvaluations(s, userId, evaluations));
-    }
+  const persistExposures = async exposures => {
+    if (!exposures.length) return;
+    if (store.recordExposures) await store.recordExposures(exposures);
+    else await store.transaction(state => {
+      const existing = new Set(state.exposures.map(row => row.id));
+      state.exposures.push(...exposures.filter(row => !existing.has(row.id)));
+    });
   };
+  const expose = (state, userId, conversations, profileId) => persistExposures(navigationExposures(state, userId, conversations, profileId));
+  mountConversationExports(app, prefix, { store, config: { ...config, basePath }, persistExposures,
+    directory: modelServices.exportDirectory,
+    readInitial: (query, search) => query.reviewSelection ? readSelectedHistory(query.reviewSelection)
+      : store.readForNavigation ? store.readForNavigation(query, { summaryOnly: true, textSearch: search }) : readHistory(),
+  });
   app.get(`${prefix}/active`, async (req, res) => {
     const query = listQuerySchema.parse({ ...req.query, pageSize: req.query.pageSize || 12 });
     const requestedFigures = activeFiguresSchema.parse(req.query.figures);

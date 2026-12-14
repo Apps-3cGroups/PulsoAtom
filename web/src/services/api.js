@@ -2,7 +2,7 @@ import { apiBaseUrl as BASE } from '../config.js';
 export class ApiError extends Error {
   constructor(message, status, code, details) { super(message); this.status = status; this.code = code; this.details = details; }
 }
-export async function api(path, { method = 'GET', body, signal, timeoutMs } = {}) {
+export async function api(path, { method = 'GET', body, signal, timeoutMs, responseType = 'json' } = {}) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   if (signal?.aborted) abort();
@@ -13,6 +13,7 @@ export async function api(path, { method = 'GET', body, signal, timeoutMs } = {}
     const response = await fetch(`${BASE}${path}`, { method, credentials: 'same-origin', signal: controller.signal, headers: body !== undefined ? { 'Content-Type': 'application/json' } : {}, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     if (response.status === 204) return null;
     const contentType = response.headers.get('content-type') || '';
+    if (response.ok && responseType === 'xlsx' && contentType.includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) return await response.blob();
     let data = null;
     if (contentType.includes('application/json')) {
       try { data = await response.json(); }

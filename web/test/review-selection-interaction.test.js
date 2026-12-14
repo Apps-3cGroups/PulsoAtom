@@ -26,6 +26,9 @@ const rows = Array.from({ length: 94 }, (_, index) => ({
   topics: [], media: [], channel: 'WhatsApp', variables: [], messages: [], reviews: [],
 }));
 let ordinaryRows = [];
+let exportMode = 'ready';
+const exportRequests = [], downloads = [];
+const originalCreateObjectURL = URL.createObjectURL, originalRevokeObjectURL = URL.revokeObjectURL;
 
 before(async () => {
   dom = new JSDOM('<!doctype html><html><body><main id="test"></main></body></html>', { url: 'http://localhost/pulsoAtom/', pretendToBeVisual: true });
@@ -39,6 +42,8 @@ before(async () => {
   dom.window.matchMedia = query => ({ matches: false, media: query, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
   dom.window.HTMLElement.prototype.scrollTo = () => {};
   dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+  URL.createObjectURL = () => 'blob:test-export'; URL.revokeObjectURL = () => {};
+  dom.window.HTMLAnchorElement.prototype.click = function () { downloads.push({ href: this.href, filename: this.download }); };
   ({ createElement: h, act } = await import('react'));
   ({ createRoot } = await import('react-dom/client'));
   ({ createMemoryRouter, RouterProvider } = await import('react-router-dom'));
@@ -57,9 +62,15 @@ before(async () => {
     await writeFile(file, result.outputFiles[0].text);
     ({ Summary, Conversations, Conversation, PortalContext } = await import(pathToFileURL(file).href));
   } finally { await rm(folder, { recursive: true, force: true }); }
-  globalThis.fetch = async input => {
+  globalThis.fetch = async (input, options = {}) => {
     const url = new URL(input, 'http://localhost');
     requests.push(url);
+    if (url.pathname.includes('/conversations/exports')) {
+      exportRequests.push({ url, options });
+      if (url.pathname.endsWith('/file')) return new Response('synthetic workbook', { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } });
+      const status = options.method === 'DELETE' ? 'cancelled' : options.method === 'POST' ? 'queued' : exportMode;
+      return new Response(JSON.stringify({ export: { id: 'export-test', status, total: 47, processed: status === 'ready' ? 47 : 0, filename: 'pulso-test.xlsx' } }), { headers: { 'Content-Type': 'application/json' } });
+    }
     const country = url.searchParams.get('country') || url.searchParams.get('countries');
     const matches = row => (!country || country.split(',').includes(row.country))
       && (!url.searchParams.get('from') || row.displayDate >= url.searchParams.get('from'))
@@ -83,8 +94,9 @@ before(async () => {
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
   router?.dispose(); root = null; router = null; requests.length = 0; ordinaryRows = []; bootstrap.reviewSelection = reviewSelection; delete bootstrap.flagTypes;
+  exportRequests.length = 0; downloads.length = 0; exportMode = 'ready';
 });
-after(() => { globalThis.fetch = originalFetch; dom?.window.close(); });
+after(() => { globalThis.fetch = originalFetch; URL.createObjectURL = originalCreateObjectURL; URL.revokeObjectURL = originalRevokeObjectURL; dom?.window.close(); });
 
 async function render(url = '/') {
   router = createMemoryRouter([{ path: '/', element: h(Summary) }, { path: '/historico', element: h(Conversations) }, { path: '/conversacion/:id', element: h(Conversation) }], { initialEntries: [url] });
@@ -98,6 +110,39 @@ async function click(element) {
   await act(async () => element.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })));
 }
 const latestRequest = () => requests.at(-1);
+
+test('Excel button sends the displayed filters and saved selection without pagination, then downloads the workbook', async () => {
+  await render('/historico?reviewSelection=review94&country=HN&page=2&pageSize=15&from=2026-11-17&to=2026-11-19');
+  const list = latestRequest();
+  assert.match(document.querySelector('.conversation-export').textContent, /47 conversaciones filtradas de todas las páginas/);
+  await click(button('Exportar a Excel'));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  const created = exportRequests.find(r => r.options.method === 'POST');
+  const payload = JSON.parse(created.options.body);
+  for (const key of ['country', 'reviewSelection', 'from', 'to', 'dateBasis']) assert.equal(payload.query[key], list.searchParams.get(key));
+  assert.equal(payload.query.page, undefined); assert.equal(payload.query.pageSize, undefined); assert.equal(payload.search, false);
+  assert.deepEqual(downloads, [{ href: 'blob:test-export', filename: 'pulso-test.xlsx' }]);
+  assert.match(document.querySelector('.conversation-export').textContent, /Excel preparado: 47 conversaciones/);
+  await click(button('Descargar de nuevo'));
+  assert.equal(downloads.length, 2);
+});
+
+test('Excel preparation can be cancelled with the API JSON contract and does not download', async () => {
+  exportMode = 'writing';
+  await render('/historico?reviewSelection=review94&country=HN');
+  await click(button('Exportar a Excel'));
+  assert.equal(button('Exportar a Excel').disabled, true);
+  await click(button('Cancelar exportación'));
+  const cancelled = exportRequests.find(r => r.options.method === 'DELETE');
+  assert.equal(cancelled.options.body, '{}');
+  assert.match(document.querySelector('.conversation-export').textContent, /Exportación cancelada/);
+  assert.equal(downloads.length, 0); assert.equal(button('Exportar a Excel').disabled, false);
+});
+
+test('Excel export stays disabled when the current filters have no matches', async () => {
+  await render('/historico?country=HN');
+  assert.equal(button('Exportar a Excel').disabled, true);
+});
 
 test('restored historical flags are visible in the default period and counted as saved findings', async () => {
   const mark = { id: 'restored', name: 'Hallazgo original', kind: 'critical', classification: 'critical',
