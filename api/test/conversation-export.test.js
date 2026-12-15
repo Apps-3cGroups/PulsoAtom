@@ -24,6 +24,21 @@ function fixture() {
   const store = { read: async () => structuredClone(state), transaction: async fn => fn(state) };
   return { state, store };
 }
+function incidentState(count = 1, customize = () => {}) {
+  const state = createState(true), template = state.conversations.find(c => c.evaluationId), evaluation = state.evaluations.find(e => e.id === template.evaluationId);
+  const positive = { ...structuredClone(state.catalog.find(v => v.id === 'cliente_cancelo_pedido')), id: 'test_reconocimiento', name: 'Reconocimiento',
+    version: 1, mark: '+', polarity: 'positivo', flagTypeId: 'positive', flagTypeSnapshot: { id: 'positive', name: 'Positivo', behavior: 'positive' }, active: true };
+  state.catalog.push(positive); state.catalogVersions.push({ id: `${positive.id}:1`, itemId: positive.id, version: 1, snapshot: positive });
+  state.conversations = []; state.evaluations = []; state.reviews = []; state.verdicts = []; state.jobs = []; state.tasks = [];
+  for (let i = 0; i < count; i++) {
+    const c = { ...structuredClone(template), id: `case-${i}`, evaluationId: `eval-case-${i}` }; customize(c, i);
+    const e = { ...structuredClone(evaluation), id: c.evaluationId, conversationId: c.id,
+      results: [...evaluation.results.map(r => ({ ...r, value: r.variableId === 'cliente_cancelo_pedido' ? 1 : 0 })),
+        { variableId: positive.id, status: 'evaluado', value: 0, evidence: [] }] };
+    state.conversations.push(c); state.evaluations.push(e); dualizeEvaluation(state, c, e);
+  }
+  return state;
+}
 async function generated(state, input = {}, options = {}) {
   const folder = await mkdtemp(path.join(tmpdir(), 'pulso-export-test-')), file = path.join(folder, 'result.xlsx');
   try {
@@ -37,10 +52,11 @@ async function generated(state, input = {}, options = {}) {
 }
 const ids = book => [...new Set(Array.from({ length: book.worksheets[0].rowCount - 1 }, (_, i) => book.worksheets[0].getCell(i + 2, 1).value))];
 const value = (sheet, row, title) => sheet.getCell(row, sheet.getRow(1).values.indexOf(title)).value;
+const selectedIncidents = (state, input = {}, search = false) => filteredConversations(state, listQuerySchema.parse(input), search).filter(c => c.p1 + c.p2 > 0);
 
-test('one flat sheet repeats conversation data per detected flag and keeps all filtered conversations in list order', async () => {
+test('one flat sheet exports only incidents from filtered conversations in list order', async () => {
   const { state } = fixture(), query = { country: 'HN', dateBasis: 'activity', page: 3, pageSize: 1 };
-  const expected = filteredConversations(state, listQuerySchema.parse(query));
+  const expected = selectedIncidents(state, query);
   const { book, result } = await generated(state, query);
   assert.ok(expected.length > 1); assert.deepEqual(ids(book), expected.map(c => c.id));
   assert.equal(result.conversations, expected.length); assert.ok(result.exposures.length);
@@ -57,15 +73,15 @@ test('one flat sheet repeats conversation data per detected flag and keeps all f
     assert.equal(value(sheet, row, 'Cliente'), c.client.name);
     assert.match(value(sheet, row, 'Enlace a Pulso').hyperlink, /^https:\/\/portal.example.test\/customPulso\/conversacion\//);
     const flags = groups.get(id) || []; flags.push(flag); groups.set(id, flags);
-    if (flag) { detected++; assert.equal(value(sheet, row, 'Flag vigente'), 'Sí'); }
-    else for (const header of headers.slice(headers.indexOf('Código flag'))) assert.equal(value(sheet, row, header), null);
+    assert.ok(flag); detected++; assert.equal(value(sheet, row, 'Flag vigente'), 'Sí');
+    assert.ok(['Crítico', 'Menor'].includes(value(sheet, row, 'Clasificación')));
   }
   for (const c of expected) {
-    const marks = c.marks.filter(m => m.effective).map(m => m.id);
-    assert.deepEqual(groups.get(c.id), marks.length ? marks : [null]);
+    const marks = c.marks.filter(m => m.effective && ['critical', 'normal'].includes(m.classification)).map(m => m.id);
+    assert.deepEqual(groups.get(c.id), marks);
   }
   assert.equal(result.flags, detected); assert.equal(result.rows, sheet.rowCount - 1);
-  assert.equal(detected, expected.reduce((n, c) => n + c.p1 + c.p2 + c.positive, 0));
+  assert.equal(detected, expected.reduce((n, c) => n + c.p1 + c.p2, 0));
 });
 test('one detected cancellation exports one flag, omitting absent, pending, disputed and refuted results', async () => {
   const { state } = fixture(), c = state.conversations.find(c => c.evaluationId);
@@ -105,9 +121,24 @@ test('one detected cancellation exports one flag, omitting absent, pending, disp
 
   state.reviews = [];
   for (const e of pair) for (const r of e.results) Object.assign(r, { status: 'evaluado', value: 0 });
-  const empty = await generated(state);
-  assert.equal(empty.result.flags, 0); assert.equal(value(empty.book.getWorksheet('Conversaciones'), 2, 'Código flag'), null);
-  assert.equal(empty.book.getWorksheet('Conversaciones').rowCount, 2);
+  await assert.rejects(generated(state), { code: 'EMPTY_EXPORT', message: 'No hay flags críticos ni menores detectados y vigentes en las conversaciones filtradas.' });
+});
+test('evaluated filter excludes unevaluated conversations, clean evaluations and positives; only incident rows and exposures remain', async () => {
+  const state = incidentState(3), [mixed, positiveOnly, clean] = state.conversations;
+  for (const e of state.evaluations) {
+    for (const r of e.results) r.value = e.conversationId === mixed.id && r.variableId === 'cliente_cancelo_pedido' ? 1 : 0;
+    if (e.conversationId !== clean.id) e.results.find(r => r.variableId === 'test_reconocimiento').value = 1;
+  }
+  state.conversations.push({ ...structuredClone(mixed), id: 'pending-case', evaluationId: null });
+  assert.equal(filteredConversations(state, listQuerySchema.parse({ status: 'evaluated' })).length, 3);
+  const { book, result } = await generated(state, { status: 'evaluated' });
+  assert.deepEqual(ids(book), [mixed.id]); assert.equal(book.worksheets[0].rowCount, 2);
+  assert.equal(value(book.worksheets[0], 2, 'Código flag'), 'cliente_cancelo_pedido');
+  assert.equal(result.conversations, 1); assert.equal(result.flags, 1);
+  assert.deepEqual([...new Set(result.exposures.map(e => e.conversationId))], [mixed.id]);
+  assert.ok(!result.exposures.some(e => [positiveOnly.id, clean.id, 'pending-case'].includes(e.conversationId)));
+  await assert.rejects(generated(state, { status: 'pending' }), { code: 'EMPTY_EXPORT' });
+  await assert.rejects(generated(state, { status: 'evaluated', variable: 'test_reconocimiento', classification: 'positive', q: positiveOnly.id }), { code: 'EMPTY_EXPORT' });
 });
 test('country, date basis, advisor, text, flags, classification and evaluation filters match the screen', async () => {
   const { state } = fixture(), c = state.conversations.find(c => c.evaluationId && c.country === 'HN');
@@ -116,20 +147,21 @@ test('country, date basis, advisor, text, flags, classification and evaluation f
     { q: c.client.name }, { from: c.date, to: c.date, dateBasis: 'started' }, { from: c.date, to: c.date, dateBasis: 'activity' },
     { country: 'HN', variable: flags.marks.find(m => m.effective).id }, { classification: flags.marks.find(m => m.effective).classification }, { agreement: 'both' }];
   for (const input of variants) {
-    const expected = filteredConversations(state, listQuerySchema.parse(input)); assert.ok(expected.length, JSON.stringify(input));
+    const expected = selectedIncidents(state, input);
+    if (!expected.length) { await assert.rejects(generated(state, input), { code: 'EMPTY_EXPORT' }); continue; }
     assert.deepEqual(ids((await generated(state, input)).book), expected.map(c => c.id), JSON.stringify(input));
   }
-  const searched = state.conversations[0]; searched.messages[0].text += ' palabra-exclusiva-del-mensaje';
+  const searched = state.conversations.find(c => selectedIncidents(state).some(row => row.id === c.id)); searched.client.name += ' palabra-exclusiva-del-mensaje';
   const { book } = await generated(state, { q: 'palabra-exclusiva-del-mensaje' }, { search: true });
   assert.deepEqual(ids(book), [searched.id]);
 });
-test('identifiers and dangerous-looking input remain text; dates and blank flag fields retain their meaning', async () => {
-  const { state } = fixture(), c = state.conversations.find(c => !c.evaluationId);
-  state.conversations = [c]; c.id = '001234567890123456789'; c.sourceId = '000111222333444555666'; c.client.name = '=HYPERLINK("https://invalid","test")';
-  c.startedAt = '2026-12-14T01:00:00Z'; c.activityAt = c.startedAt;
+test('identifiers and dangerous-looking input remain text; dates and incident fields retain their meaning', async () => {
+  const state = incidentState(1, c => { c.id = '001234567890123456789'; c.sourceId = '000111222333444555666'; c.client.name = '=HYPERLINK("https://invalid","test")';
+    c.startedAt = '2026-12-14T01:00:00Z'; c.activityAt = c.startedAt; });
+  const c = state.conversations[0];
   const { book } = await generated(state); const sheet = book.getWorksheet('Conversaciones');
   assert.equal(value(sheet, 2, 'ID conversación'), c.id); assert.equal(value(sheet, 2, 'ID externo Atom'), c.sourceId);
-  assert.equal(value(sheet, 2, 'Cliente'), c.client.name); assert.equal(value(sheet, 2, 'Código flag'), null);
+  assert.equal(value(sheet, 2, 'Cliente'), c.client.name); assert.equal(value(sheet, 2, 'Código flag'), 'cliente_cancelo_pedido');
   assert.equal(value(sheet, 2, 'Inicio UTC').toISOString(), c.startedAt.replace('Z', '.000Z'));
   assert.equal(value(sheet, 2, 'Inicio local').toISOString(), '2026-12-13T19:00:00.000Z');
   assert.match(excelText('x'.repeat(40000)), /Texto abreviado/); assert.ok(excelText('x'.repeat(40000)).length < 32767);
@@ -147,19 +179,20 @@ test('production-style summary projections hydrate details in bounded batches an
   const calls = [];
   const store = { readExportConversations: async ids => { calls.push(ids); return { ...structuredClone(state), conversations: state.conversations.filter(c => ids.includes(c.id)) }; } };
   const { book } = await generated(state, {}, { store, readInitial: async () => projection });
-  assert.equal(ids(book).length, state.conversations.length); assert.equal(calls.length, 1);
+  assert.equal(ids(book).length, selectedIncidents(state).length); assert.equal(calls.length, 1);
+  const changedId = selectedIncidents(state)[0].id;
   await assert.rejects(generated(state, {}, { store: { readExportConversations: async () => {
-    const changed = structuredClone(state); changed.conversations[0].messages[0].text += ' Changed.'; return changed;
+    const changed = structuredClone(state); changed.conversations.find(c => c.id === changedId).messages[0].text += ' Changed.'; return changed;
   } } }), { code: 'EXPORT_SOURCE_CHANGED' });
 });
 test('more than one batch is exported; exceeding the single-sheet limit fails instead of splitting or truncating', async () => {
-  const state = createState(false), template = createState(true).conversations.find(c => !c.evaluationId);
-  state.conversations = Array.from({ length: 405 }, (_, i) => ({ ...structuredClone(template), id: `batch-${i}` }));
+  const state = incidentState(405), template = state.conversations[0];
   const calls = []; const store = { readExportConversations: async batch => { calls.push(batch.length); return { ...state, conversations: state.conversations.filter(c => batch.includes(c.id)) }; } };
   assert.equal((await generated(state, {}, { store })).result.conversations, 405); assert.deepEqual(calls, [200, 200, 5]);
   const folder = await mkdtemp(path.join(tmpdir(), 'pulso-row-limit-')), file = path.join(folder, 'rows.xlsx');
   try {
-    const rows = Array.from({ length: 5 }, (_, i) => ({ ...template, id: `r${i}`, evaluated: false, p1: 0, p2: 0, variables: [], displayDate: template.date }));
+    const rows = Array.from({ length: 5 }, (_, i) => ({ ...template, id: `r${i}`, evaluated: true, displayDate: template.date,
+      variables: [{ id: 'incident', name: 'Incidencia', effective: true, classification: 'critical', result: { status: 'evaluado', value: 1, evidence: [] } }] }));
     const metadata = { ...config, generatedAt: '2026-12-15T20:00:00Z', query: {}, flagTypes: [] };
     await writeConversationWorkbook({ stream: createWriteStream(file), conversations: rows, metadata, maxRows: 6 });
     const book = new ExcelJS.Workbook(); await book.xlsx.readFile(file);
@@ -197,7 +230,8 @@ test('authenticated export routes enforce ownership, all-page parity, model perm
     }).expect(200);
     assert.match(response.headers['cache-control'], /no-store/); assert.match(response.headers['content-type'], /spreadsheetml/); assert.ok(state.exposures.length);
     const book = new ExcelJS.Workbook(); await book.xlsx.load(response.body);
-    assert.deepEqual(ids(book), filteredConversations(state, listQuerySchema.parse({ country: 'HN' })).map(c => c.id));
+    assert.deepEqual(ids(book), selectedIncidents(state, { country: 'HN' }).map(c => c.id));
+    assert.equal(job.total, ids(book).length); assert.equal(job.flags, book.worksheets[0].rowCount - 1);
     await supervisor.delete(`${prefix}/conversations/exports/${job.id}`).send({}).expect(200);
     await supervisor.get(`${prefix}/conversations/exports/${job.id}/file`).expect(409);
   } finally { await app.locals.conversationExports.close(); await rm(folder, { recursive: true, force: true }); }

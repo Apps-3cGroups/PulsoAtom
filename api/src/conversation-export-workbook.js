@@ -3,6 +3,7 @@ import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { AppError } from './errors.js';
 
 export const xlsxMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+export const isExportableIncident = flag => flag.effective === true && ['critical', 'normal'].includes(flag.classification);
 const yes = value => value ? 'Sí' : 'No';
 const labels = { evaluated: 'Evaluada', partial: 'Evaluación parcial', review_pending: 'Revisión pendiente', pending: 'Pendiente',
   critical: 'Crítico', normal: 'Menor', positive: 'Positivo' };
@@ -72,17 +73,16 @@ export async function writeConversationWorkbook({ stream, conversations, metadat
   try {
     for await (const c of conversations) {
       signal?.throwIfAborted();
+      const marks = c.variables.filter(isExportableIncident);
+      if (!marks.length) continue;
       const timezone = c.displayTimezone || metadata.timezone;
       const url = new URL(`${metadata.basePath}/conversacion/${encodeURIComponent(c.id)}`, metadata.origin);
       for (const key of ['reviewSelection', 'modelProfileId']) if (metadata.query[key]) url.searchParams.set(key, metadata.query[key]);
       const link = { text: 'Abrir conversación', hyperlink: url.href };
-      const marks = c.variables.filter(v => v.classification && v.effective);
       const conversationValues = [String(c.id), c.sourceId || '', c.countryName, c.country, String(c.agent.id), c.agent.name, c.client.name, c.channel,
         asDate(c.displayDate), c.dateBasis === 'started' ? 'Inicio' : 'Actividad / selección', timezone, localDate(c.startedAt, timezone), localDate(c.activityAt, timezone), asDate(c.startedAt), asDate(c.activityAt),
         c.sourceState || (c.completed ? 'Cerrada' : 'Abierta'), labels[c.evaluationStatus] || (c.evaluated ? 'Evaluada' : 'Pendiente'), yes(c.bothModelsComplete), yes(c.sourceChanged),
         c.evaluation?.id || '', asDate(c.evaluation?.createdAt), link, asDate(metadata.generatedAt)];
-      // Preserve conversations without findings without inventing a flag row.
-      if (!marks.length) add([...conversationValues, ...Array(flagColumns.length).fill(null)]);
       for (const v of marks) {
         const reviewedEvidence = v.review?.evidence;
         const evidence = [...(v.result.evidence || []), ...(Array.isArray(reviewedEvidence) ? reviewedEvidence : reviewedEvidence ? [reviewedEvidence] : [])];

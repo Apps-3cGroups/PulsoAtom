@@ -2,7 +2,7 @@ import { filteredConversations, conversationView, viewContext } from './domain.j
 import { sourceFingerprint, digest, navigationExposures } from './evaluation-context.js';
 import { flagTypes } from './flag-types.js';
 import { AppError } from './errors.js';
-import { writeConversationWorkbook } from './conversation-export-workbook.js';
+import { isExportableIncident, writeConversationWorkbook } from './conversation-export-workbook.js';
 
 const changed = () => new AppError(409, 'La información cambió mientras se preparaba el Excel. Actualiza el listado y vuelve a exportar.', 'EXPORT_SOURCE_CHANGED');
 const token = (row, raw) => digest([sourceFingerprint(raw), row]);
@@ -10,8 +10,10 @@ const token = (row, raw) => digest([sourceFingerprint(raw), row]);
 export async function generateConversationExport({ store, readInitial, query, search, config, userId, stream, signal, onProgress, generatedAt = new Date().toISOString() }) {
   let state = await readInitial(query, search);
   signal.throwIfAborted();
-  const selected = filteredConversations(state, query, search);
-  if (!selected.length) throw new AppError(422, 'No hay conversaciones para los filtros seleccionados.', 'EMPTY_EXPORT');
+  const filtered = filteredConversations(state, query, search);
+  if (!filtered.length) throw new AppError(422, 'No hay conversaciones para los filtros seleccionados.', 'EMPTY_EXPORT');
+  const selected = filtered.filter(c => c.marks.some(isExportableIncident));
+  if (!selected.length) throw new AppError(422, 'No hay flags críticos ni menores detectados y vigentes en las conversaciones filtradas.', 'EMPTY_EXPORT');
   const originals = new Map(state.conversations.map(c => [c.id, c]));
   const expected = new Map(selected.map(row => [row.id, token(row, originals.get(row.id))]));
   originals.clear();

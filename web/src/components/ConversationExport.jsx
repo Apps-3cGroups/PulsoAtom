@@ -65,14 +65,14 @@ export default function ConversationExport({ query, search, total, disabled }) {
   return <section className="conversation-export" aria-label="Exportar conversaciones">
     <Space wrap>
       <Button icon={<DownloadOutlined />} onClick={start} loading={busy || preparing} disabled={disabled || !total || busy || preparing}>Exportar a Excel</Button>
-      <Typography.Text type="secondary">Incluye las {total || 0} conversaciones filtradas de todas las páginas y sus flags detectados y vigentes.</Typography.Text>
+      <Typography.Text type="secondary">De las {total || 0} conversaciones filtradas de todas las páginas, exporta solo flags críticos y menores detectados y vigentes.</Typography.Text>
       {preparing && <Button onClick={cancel} disabled={busy}>Cancelar exportación</Button>}
       {job?.status === 'ready' && <Button onClick={retryDownload} disabled={busy}>Descargar de nuevo</Button>}
     </Space>
-    <p>Una sola hoja: una fila por flag detectado, con los datos de su conversación. Sin flags, los campos del flag quedan vacíos. Para tablas dinámicas, cuenta los códigos de flag y usa el recuento distinto de ID conversación.</p>
+    <p>Una sola hoja: una fila por incidencia, con los datos de su conversación. Se excluyen positivos y conversaciones sin incidencias. Para tablas dinámicas, cuenta los códigos de flag y usa el recuento distinto de ID conversación.</p>
     {preparing && <p role="status">{progress} La descarga usa los filtros seleccionados al iniciarla.</p>}
-    {downloaded && <p role="status">Excel preparado: {job?.total} conversaciones. La descarga se inició en tu navegador.</p>}
+    {downloaded && <p role="status">Excel preparado: {job?.total} conversaciones con incidencias y {job?.flags} flags. La descarga se inició en tu navegador.</p>}
     {job?.status === 'cancelled' && <p role="status">Exportación cancelada.</p>}
-    {error && <Alert showIcon type="error" message={error} action={preparing && <Button onClick={retryPoll}>Reintentar consulta</Button>} />}
+    {error && <Alert showIcon type={job?.error?.code === 'EMPTY_EXPORT' ? 'info' : 'error'} message={error} action={preparing && <Button onClick={retryPoll}>Reintentar consulta</Button>} />}
   </section>;
 }
