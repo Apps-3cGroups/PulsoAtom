@@ -68,8 +68,9 @@ before(async () => {
     if (url.pathname.includes('/conversations/exports')) {
       exportRequests.push({ url, options });
       if (url.pathname.endsWith('/file')) return new Response('synthetic workbook', { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } });
-      const status = options.method === 'DELETE' ? 'cancelled' : options.method === 'POST' ? 'queued' : exportMode;
-      return new Response(JSON.stringify({ export: { id: 'export-test', status, total: 47, processed: status === 'ready' ? 47 : 0, filename: 'pulso-test.xlsx' } }), { headers: { 'Content-Type': 'application/json' } });
+      const status = options.method === 'DELETE' ? 'cancelled' : options.method === 'POST' ? 'queued' : exportMode === 'empty' ? 'failed' : exportMode;
+      return new Response(JSON.stringify({ export: { id: 'export-test', status, total: 12, flags: 18, processed: status === 'ready' ? 12 : 0, filename: 'pulso-test.xlsx',
+        ...(exportMode === 'empty' ? { error: { code: 'EMPTY_EXPORT', message: 'No hay flags detectados y vigentes en las conversaciones filtradas.' } } : {}) } }), { headers: { 'Content-Type': 'application/json' } });
     }
     const country = url.searchParams.get('country') || url.searchParams.get('countries');
     const matches = row => (!country || country.split(',').includes(row.country))
@@ -115,7 +116,8 @@ test('Excel button sends the displayed filters and saved selection without pagin
   await render('/historico?reviewSelection=review94&country=HN&page=2&pageSize=15&from=2026-11-17&to=2026-11-19');
   const list = latestRequest();
   assert.match(document.querySelector('.conversation-export').textContent, /47 conversaciones filtradas de todas las páginas/);
-  assert.match(document.querySelector('.conversation-export').textContent, /Una sola hoja: una fila por flag detectado/);
+  assert.match(document.querySelector('.conversation-export').textContent, /Una sola hoja: una fila por flag levantado/);
+  assert.match(document.querySelector('.conversation-export').textContent, /exporta solo flags detectados y vigentes: críticos, menores y positivos/);
   assert.match(document.querySelector('.conversation-export').textContent, /recuento distinto de ID conversación/);
   await click(button('Exportar a Excel'));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
@@ -124,7 +126,7 @@ test('Excel button sends the displayed filters and saved selection without pagin
   for (const key of ['country', 'reviewSelection', 'from', 'to', 'dateBasis']) assert.equal(payload.query[key], list.searchParams.get(key));
   assert.equal(payload.query.page, undefined); assert.equal(payload.query.pageSize, undefined); assert.equal(payload.search, false);
   assert.deepEqual(downloads, [{ href: 'blob:test-export', filename: 'pulso-test.xlsx' }]);
-  assert.match(document.querySelector('.conversation-export').textContent, /Excel preparado: 47 conversaciones/);
+  assert.match(document.querySelector('.conversation-export').textContent, /Excel preparado: 12 conversaciones con flags y 18 flags levantados/);
   await click(button('Descargar de nuevo'));
   assert.equal(downloads.length, 2);
 });
@@ -144,6 +146,18 @@ test('Excel preparation can be cancelled with the API JSON contract and does not
 test('Excel export stays disabled when the current filters have no matches', async () => {
   await render('/historico?country=HN');
   assert.equal(button('Exportar a Excel').disabled, true);
+});
+
+test('evaluated conversations without raised flags show an explanation without downloading an empty workbook', async () => {
+  exportMode = 'empty';
+  await render('/historico?reviewSelection=review94&country=HN&status=evaluated');
+  await click(button('Exportar a Excel'));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  const created = exportRequests.find(r => r.options.method === 'POST');
+  assert.equal(JSON.parse(created.options.body).query.status, 'evaluated');
+  assert.match(document.querySelector('.conversation-export .ant-alert-info').textContent, /No hay flags detectados y vigentes/);
+  assert.equal(downloads.length, 0); assert.equal(button('Descargar de nuevo'), undefined);
+  assert.ok(!exportRequests.some(r => r.url.pathname.endsWith('/file')));
 });
 
 test('restored historical flags are visible in the default period and counted as saved findings', async () => {
