@@ -9,7 +9,7 @@ const expired = () => new AppError(404, 'La exportación ya no está disponible.
 const active = job => ['queued', 'reading', 'writing'].includes(job.status);
 const publicJob = job => ({ id: job.id, status: job.status, total: job.total, processed: job.processed, flags: job.flags,
   filename: job.filename, createdAt: job.createdAt, expiresAt: new Date(job.expiresAt).toISOString(), error: job.error });
-const safeCodes = new Set(['EXPORT_SOURCE_CHANGED', 'EMPTY_EXPORT', 'EXPORT_TIMEOUT', 'EXPORT_TOO_LARGE', 'REVIEW_SELECTION_INCOMPLETE', 'REVIEW_SELECTION_NOT_FOUND']);
+const safeCodes = new Set(['EXPORT_SOURCE_CHANGED', 'EMPTY_EXPORT', 'EXPORT_TIMEOUT', 'EXPORT_TOO_LARGE', 'EXPORT_ROW_LIMIT', 'REVIEW_SELECTION_INCOMPLETE', 'REVIEW_SELECTION_NOT_FOUND']);
 
 // One API process owns these temporary downloads. Restarting it expires jobs;
 // only private UUID-named XLSX files in this dedicated directory are cleaned up.

@@ -115,6 +115,8 @@ test('Excel button sends the displayed filters and saved selection without pagin
   await render('/historico?reviewSelection=review94&country=HN&page=2&pageSize=15&from=2026-11-17&to=2026-11-19');
   const list = latestRequest();
   assert.match(document.querySelector('.conversation-export').textContent, /47 conversaciones filtradas de todas las páginas/);
+  assert.match(document.querySelector('.conversation-export').textContent, /Una sola hoja: una fila por flag detectado/);
+  assert.match(document.querySelector('.conversation-export').textContent, /recuento distinto de ID conversación/);
   await click(button('Exportar a Excel'));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   const created = exportRequests.find(r => r.options.method === 'POST');
