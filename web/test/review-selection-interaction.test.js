@@ -70,7 +70,7 @@ before(async () => {
       if (url.pathname.endsWith('/file')) return new Response('synthetic workbook', { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } });
       const status = options.method === 'DELETE' ? 'cancelled' : options.method === 'POST' ? 'queued' : exportMode === 'empty' ? 'failed' : exportMode;
       return new Response(JSON.stringify({ export: { id: 'export-test', status, total: 12, flags: 18, processed: status === 'ready' ? 12 : 0, filename: 'pulso-test.xlsx',
-        ...(exportMode === 'empty' ? { error: { code: 'EMPTY_EXPORT', message: 'No hay flags críticos ni menores detectados y vigentes en las conversaciones filtradas.' } } : {}) } }), { headers: { 'Content-Type': 'application/json' } });
+        ...(exportMode === 'empty' ? { error: { code: 'EMPTY_EXPORT', message: 'No hay flags detectados y vigentes en las conversaciones filtradas.' } } : {}) } }), { headers: { 'Content-Type': 'application/json' } });
     }
     const country = url.searchParams.get('country') || url.searchParams.get('countries');
     const matches = row => (!country || country.split(',').includes(row.country))
@@ -116,8 +116,8 @@ test('Excel button sends the displayed filters and saved selection without pagin
   await render('/historico?reviewSelection=review94&country=HN&page=2&pageSize=15&from=2026-11-17&to=2026-11-19');
   const list = latestRequest();
   assert.match(document.querySelector('.conversation-export').textContent, /47 conversaciones filtradas de todas las páginas/);
-  assert.match(document.querySelector('.conversation-export').textContent, /Una sola hoja: una fila por incidencia/);
-  assert.match(document.querySelector('.conversation-export').textContent, /exporta solo flags críticos y menores/);
+  assert.match(document.querySelector('.conversation-export').textContent, /Una sola hoja: una fila por flag levantado/);
+  assert.match(document.querySelector('.conversation-export').textContent, /exporta solo flags detectados y vigentes: críticos, menores y positivos/);
   assert.match(document.querySelector('.conversation-export').textContent, /recuento distinto de ID conversación/);
   await click(button('Exportar a Excel'));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
@@ -126,7 +126,7 @@ test('Excel button sends the displayed filters and saved selection without pagin
   for (const key of ['country', 'reviewSelection', 'from', 'to', 'dateBasis']) assert.equal(payload.query[key], list.searchParams.get(key));
   assert.equal(payload.query.page, undefined); assert.equal(payload.query.pageSize, undefined); assert.equal(payload.search, false);
   assert.deepEqual(downloads, [{ href: 'blob:test-export', filename: 'pulso-test.xlsx' }]);
-  assert.match(document.querySelector('.conversation-export').textContent, /Excel preparado: 12 conversaciones con incidencias y 18 flags/);
+  assert.match(document.querySelector('.conversation-export').textContent, /Excel preparado: 12 conversaciones con flags y 18 flags levantados/);
   await click(button('Descargar de nuevo'));
   assert.equal(downloads.length, 2);
 });
@@ -148,14 +148,14 @@ test('Excel export stays disabled when the current filters have no matches', asy
   assert.equal(button('Exportar a Excel').disabled, true);
 });
 
-test('evaluated conversations without incidents show an explanation without downloading an empty workbook', async () => {
+test('evaluated conversations without raised flags show an explanation without downloading an empty workbook', async () => {
   exportMode = 'empty';
   await render('/historico?reviewSelection=review94&country=HN&status=evaluated');
   await click(button('Exportar a Excel'));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   const created = exportRequests.find(r => r.options.method === 'POST');
   assert.equal(JSON.parse(created.options.body).query.status, 'evaluated');
-  assert.match(document.querySelector('.conversation-export .ant-alert-info').textContent, /No hay flags críticos ni menores/);
+  assert.match(document.querySelector('.conversation-export .ant-alert-info').textContent, /No hay flags detectados y vigentes/);
   assert.equal(downloads.length, 0); assert.equal(button('Descargar de nuevo'), undefined);
   assert.ok(!exportRequests.some(r => r.url.pathname.endsWith('/file')));
 });

@@ -3,7 +3,7 @@ import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { AppError } from './errors.js';
 
 export const xlsxMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-export const isExportableIncident = flag => flag.effective === true && ['critical', 'normal'].includes(flag.classification);
+export const isExportableFlag = flag => flag.effective === true && ['critical', 'normal', 'positive'].includes(flag.classification);
 const yes = value => value ? 'Sí' : 'No';
 const labels = { evaluated: 'Evaluada', partial: 'Evaluación parcial', review_pending: 'Revisión pendiente', pending: 'Pendiente',
   critical: 'Crítico', normal: 'Menor', positive: 'Positivo' };
@@ -73,7 +73,7 @@ export async function writeConversationWorkbook({ stream, conversations, metadat
   try {
     for await (const c of conversations) {
       signal?.throwIfAborted();
-      const marks = c.variables.filter(isExportableIncident);
+      const marks = c.variables.filter(isExportableFlag);
       if (!marks.length) continue;
       const timezone = c.displayTimezone || metadata.timezone;
       const url = new URL(`${metadata.basePath}/conversacion/${encodeURIComponent(c.id)}`, metadata.origin);
