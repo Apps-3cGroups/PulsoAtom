@@ -31,30 +31,41 @@ async function generated(state, input = {}, options = {}) {
     const result = await generateConversationExport({ store: {}, readInitial: async () => structuredClone(state), query, search: false, config, userId: 'synthetic',
       stream: createWriteStream(file), signal: new AbortController().signal, onProgress() {}, ...options });
     const book = new ExcelJS.Workbook(); await book.xlsx.readFile(file);
+    assert.deepEqual(book.worksheets.map(s => s.name), ['Conversaciones']);
     return { book, result };
   } finally { await rm(folder, { recursive: true, force: true }); }
 }
-const ids = book => book.worksheets.filter(s => s.name.startsWith('Conversaciones')).flatMap(s => Array.from({ length: s.rowCount - 1 }, (_, i) => s.getCell(i + 2, 1).value));
+const ids = book => [...new Set(Array.from({ length: book.worksheets[0].rowCount - 1 }, (_, i) => book.worksheets[0].getCell(i + 2, 1).value))];
 const value = (sheet, row, title) => sheet.getCell(row, sheet.getRow(1).values.indexOf(title)).value;
 
-test('the XLSX includes every filtered row in list order regardless of pagination, with summaries reconciled to the data', async () => {
+test('one flat sheet repeats conversation data per detected flag and keeps all filtered conversations in list order', async () => {
   const { state } = fixture(), query = { country: 'HN', dateBasis: 'activity', page: 3, pageSize: 1 };
   const expected = filteredConversations(state, listQuerySchema.parse(query));
   const { book, result } = await generated(state, query);
   assert.ok(expected.length > 1); assert.deepEqual(ids(book), expected.map(c => c.id));
   assert.equal(result.conversations, expected.length); assert.ok(result.exposures.length);
-  assert.deepEqual(book.worksheets.map(s => s.name), ['Resumen por asesor', 'Conversaciones', 'Flags', 'Criterios']);
-  const summary = book.getWorksheet('Resumen por asesor');
-  let total = 0, detected = 0; for (let row = 2; row <= summary.rowCount; row++) {
-    total += value(summary, row, 'Conversaciones');
-    detected += ['Flags críticos', 'Flags menores', 'Positivos'].reduce((sum, title) => sum + value(summary, row, title), 0);
+  const sheet = book.getWorksheet('Conversaciones'), headers = sheet.getRow(1).values.slice(1);
+  assert.equal(new Set(headers).size, headers.length, 'column names are unique for pivots and joins');
+  assert.ok(!headers.includes('Flags críticos'), 'conversation aggregates must not inflate pivot sums');
+  assert.equal(sheet.model.merges.length, 0); assert.equal(sheet.views[0].state, 'frozen');
+  const groups = new Map(); let detected = 0;
+  for (let row = 2; row <= sheet.rowCount; row++) {
+    const id = value(sheet, row, 'ID conversación'), c = expected.find(c => c.id === id), flag = value(sheet, row, 'Código flag');
+    assert.ok(c); assert.equal(value(sheet, row, 'Código país'), c.country);
+    assert.equal(value(sheet, row, 'ID asesor asignado'), String(c.agent.id));
+    assert.equal(value(sheet, row, 'Asesor asignado'), c.agent.name);
+    assert.equal(value(sheet, row, 'Cliente'), c.client.name);
+    assert.match(value(sheet, row, 'Enlace a Pulso').hyperlink, /^https:\/\/portal.example.test\/customPulso\/conversacion\//);
+    const flags = groups.get(id) || []; flags.push(flag); groups.set(id, flags);
+    if (flag) { detected++; assert.equal(value(sheet, row, 'Flag vigente'), 'Sí'); }
+    else for (const header of headers.slice(headers.indexOf('Código flag'))) assert.equal(value(sheet, row, header), null);
   }
-  assert.equal(total, expected.length);
-  const flags = book.getWorksheet('Flags');
-  assert.equal(result.flags, detected); assert.equal(flags.rowCount - 1, detected);
-  for (let row = 2; row <= flags.rowCount; row++) assert.equal(value(flags, row, 'Flag vigente'), 'Sí');
-  assert.equal(book.getWorksheet('Conversaciones').views[0].state, 'frozen');
-  const link = value(book.getWorksheet('Conversaciones'), 2, 'Enlace a Pulso'); assert.match(link.hyperlink, /^https:\/\/portal.example.test\/customPulso\/conversacion\//);
+  for (const c of expected) {
+    const marks = c.marks.filter(m => m.effective).map(m => m.id);
+    assert.deepEqual(groups.get(c.id), marks.length ? marks : [null]);
+  }
+  assert.equal(result.flags, detected); assert.equal(result.rows, sheet.rowCount - 1);
+  assert.equal(detected, expected.reduce((n, c) => n + c.p1 + c.p2 + c.positive, 0));
 });
 test('one detected cancellation exports one flag, omitting absent, pending, disputed and refuted results', async () => {
   const { state } = fixture(), c = state.conversations.find(c => c.evaluationId);
@@ -72,19 +83,21 @@ test('one detected cancellation exports one flag, omitting absent, pending, disp
   set('cliente_molesto', [null, null]);
   state.reviews.push({ id: 'refuted-test', conversationId: c.id, evaluationId: c.evaluationId, variableId: 'asistente_falto_al_respeto', action: 'refutar', createdAt: '2026-12-14T20:00:00Z' });
   const { book, result } = await generated(state);
-  const flags = book.getWorksheet('Flags');
+  const flags = book.getWorksheet('Conversaciones');
   assert.equal(result.flags, 1); assert.equal(flags.rowCount, 2);
   assert.equal(value(flags, 2, 'Código flag'), 'cliente_cancelo_pedido');
   assert.equal(value(flags, 2, 'Estado del flag'), 'Detectado');
-  assert.equal(value(book.getWorksheet('Conversaciones'), 2, 'Flags vigentes'), 'Canceló pedido');
-  assert.deepEqual(book.worksheets.map(s => s.name), ['Resumen por asesor', 'Conversaciones', 'Flags', 'Criterios']);
+  assert.equal(value(flags, 2, 'Flag'), 'Canceló pedido');
 
   // A human finding remains reportable even when it was not detected automatically.
   set('asistente_no_respondio_ultimo_mensaje', [0, 0]);
   state.reviews.push({ id: 'human-test', conversationId: c.id, evaluationId: c.evaluationId, variableId: 'asistente_no_respondio_ultimo_mensaje', action: 'levantar',
     evidence: { messageId: c.messages[0].id, quote: 'Evidencia sintética de revisión humana' }, createdAt: '2026-12-14T20:00:00Z' });
-  const lifted = await generated(state), liftedFlags = lifted.book.getWorksheet('Flags');
+  const lifted = await generated(state), liftedFlags = lifted.book.getWorksheet('Conversaciones');
   assert.equal(lifted.result.flags, 2);
+  assert.equal(liftedFlags.rowCount, 3);
+  assert.equal(value(liftedFlags, 2, 'ID conversación'), value(liftedFlags, 3, 'ID conversación'));
+  assert.equal(value(liftedFlags, 2, 'Asesor asignado'), value(liftedFlags, 3, 'Asesor asignado'));
   const humanRow = Array.from({ length: 2 }, (_, i) => i + 2).find(row => value(liftedFlags, row, 'Código flag') === 'asistente_no_respondio_ultimo_mensaje');
   assert.equal(value(liftedFlags, humanRow, 'Estado del flag'), 'Levantado por revisión humana');
   assert.equal(value(liftedFlags, humanRow, 'Valor automático guardado'), 0);
@@ -93,7 +106,7 @@ test('one detected cancellation exports one flag, omitting absent, pending, disp
   state.reviews = [];
   for (const e of pair) for (const r of e.results) Object.assign(r, { status: 'evaluado', value: 0 });
   const empty = await generated(state);
-  assert.equal(empty.result.flags, 0); assert.equal(empty.book.getWorksheet('Flags').rowCount, 1);
+  assert.equal(empty.result.flags, 0); assert.equal(value(empty.book.getWorksheet('Conversaciones'), 2, 'Código flag'), null);
   assert.equal(empty.book.getWorksheet('Conversaciones').rowCount, 2);
 });
 test('country, date basis, advisor, text, flags, classification and evaluation filters match the screen', async () => {
@@ -110,13 +123,13 @@ test('country, date basis, advisor, text, flags, classification and evaluation f
   const { book } = await generated(state, { q: 'palabra-exclusiva-del-mensaje' }, { search: true });
   assert.deepEqual(ids(book), [searched.id]);
 });
-test('identifiers and dangerous-looking input remain text; dates, missing counts and original evidence retain their meaning', async () => {
+test('identifiers and dangerous-looking input remain text; dates and blank flag fields retain their meaning', async () => {
   const { state } = fixture(), c = state.conversations.find(c => !c.evaluationId);
   state.conversations = [c]; c.id = '001234567890123456789'; c.sourceId = '000111222333444555666'; c.client.name = '=HYPERLINK("https://invalid","test")';
   c.startedAt = '2026-12-14T01:00:00Z'; c.activityAt = c.startedAt;
   const { book } = await generated(state); const sheet = book.getWorksheet('Conversaciones');
   assert.equal(value(sheet, 2, 'ID conversación'), c.id); assert.equal(value(sheet, 2, 'ID externo Atom'), c.sourceId);
-  assert.equal(value(sheet, 2, 'Cliente'), c.client.name); assert.equal(value(sheet, 2, 'Flags críticos'), null);
+  assert.equal(value(sheet, 2, 'Cliente'), c.client.name); assert.equal(value(sheet, 2, 'Código flag'), null);
   assert.equal(value(sheet, 2, 'Inicio UTC').toISOString(), c.startedAt.replace('Z', '.000Z'));
   assert.equal(value(sheet, 2, 'Inicio local').toISOString(), '2026-12-13T19:00:00.000Z');
   assert.match(excelText('x'.repeat(40000)), /Texto abreviado/); assert.ok(excelText('x'.repeat(40000)).length < 32767);
@@ -139,16 +152,19 @@ test('production-style summary projections hydrate details in bounded batches an
     const changed = structuredClone(state); changed.conversations[0].messages[0].text += ' Changed.'; return changed;
   } } }), { code: 'EXPORT_SOURCE_CHANGED' });
 });
-test('more than one batch is exported and worksheet rollover never drops rows', async () => {
+test('more than one batch is exported; exceeding the single-sheet limit fails instead of splitting or truncating', async () => {
   const state = createState(false), template = createState(true).conversations.find(c => !c.evaluationId);
   state.conversations = Array.from({ length: 405 }, (_, i) => ({ ...structuredClone(template), id: `batch-${i}` }));
   const calls = []; const store = { readExportConversations: async batch => { calls.push(batch.length); return { ...state, conversations: state.conversations.filter(c => batch.includes(c.id)) }; } };
   assert.equal((await generated(state, {}, { store })).result.conversations, 405); assert.deepEqual(calls, [200, 200, 5]);
-  const folder = await mkdtemp(path.join(tmpdir(), 'pulso-rollover-')), file = path.join(folder, 'rows.xlsx');
+  const folder = await mkdtemp(path.join(tmpdir(), 'pulso-row-limit-')), file = path.join(folder, 'rows.xlsx');
   try {
     const rows = Array.from({ length: 5 }, (_, i) => ({ ...template, id: `r${i}`, evaluated: false, p1: 0, p2: 0, variables: [], displayDate: template.date }));
-    await writeConversationWorkbook({ stream: createWriteStream(file), conversations: rows, metadata: { ...config, generatedAt: '2026-12-14T20:00:00Z', query: {}, filters: {}, flagTypes: [] }, maxRows: 3 });
-    const book = new ExcelJS.Workbook(); await book.xlsx.readFile(file); assert.deepEqual(ids(book), rows.map(c => c.id));
+    const metadata = { ...config, generatedAt: '2026-12-15T20:00:00Z', query: {}, flagTypes: [] };
+    await writeConversationWorkbook({ stream: createWriteStream(file), conversations: rows, metadata, maxRows: 6 });
+    const book = new ExcelJS.Workbook(); await book.xlsx.readFile(file);
+    assert.deepEqual(ids(book), rows.map(c => c.id)); assert.equal(book.worksheets.length, 1);
+    await assert.rejects(writeConversationWorkbook({ stream: createWriteStream(path.join(folder, 'overflow.xlsx')), conversations: rows, metadata, maxRows: 5 }), { code: 'EXPORT_ROW_LIMIT', status: 422 });
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
 

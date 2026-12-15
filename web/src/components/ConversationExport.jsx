@@ -69,6 +69,7 @@ export default function ConversationExport({ query, search, total, disabled }) {
       {preparing && <Button onClick={cancel} disabled={busy}>Cancelar exportación</Button>}
       {job?.status === 'ready' && <Button onClick={retryDownload} disabled={busy}>Descargar de nuevo</Button>}
     </Space>
+    <p>Una sola hoja: una fila por flag detectado, con los datos de su conversación. Sin flags, los campos del flag quedan vacíos. Para tablas dinámicas, cuenta los códigos de flag y usa el recuento distinto de ID conversación.</p>
     {preparing && <p role="status">{progress} La descarga usa los filtros seleccionados al iniciarla.</p>}
     {downloaded && <p role="status">Excel preparado: {job?.total} conversaciones. La descarga se inició en tu navegador.</p>}
     {job?.status === 'cancelled' && <p role="status">Exportación cancelada.</p>}

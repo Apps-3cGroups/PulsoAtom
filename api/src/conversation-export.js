@@ -6,8 +6,6 @@ import { writeConversationWorkbook } from './conversation-export-workbook.js';
 
 const changed = () => new AppError(409, 'La información cambió mientras se preparaba el Excel. Actualiza el listado y vuelve a exportar.', 'EXPORT_SOURCE_CHANGED');
 const token = (row, raw) => digest([sourceFingerprint(raw), row]);
-const filterNames = { from: 'Desde', to: 'Hasta', country: 'País', countries: 'Países', agent: 'Asesor', q: 'Texto buscado', dateBasis: 'Base de fecha',
-  status: 'Estado de evaluación', completion: 'Cobertura de modelos', variable: 'Flag', flagType: 'Tipo de flag', classification: 'Clasificación', agreement: 'Coincidencia', priority: 'Prioridad', reviewSelection: 'Selección guardada', modelProfileId: 'Vista de modelo' };
 
 export async function generateConversationExport({ store, readInitial, query, search, config, userId, stream, signal, onProgress, generatedAt = new Date().toISOString() }) {
   let state = await readInitial(query, search);
@@ -17,8 +15,7 @@ export async function generateConversationExport({ store, readInitial, query, se
   const originals = new Map(state.conversations.map(c => [c.id, c]));
   const expected = new Map(selected.map(row => [row.id, token(row, originals.get(row.id))]));
   originals.clear();
-  const metadata = { query, search, generatedAt, basePath: config.basePath, origin: config.origin, timezone: config.timezone || 'America/Tegucigalpa',
-    flagTypes: flagTypes(state), filters: Object.fromEntries(Object.entries(query).filter(([key]) => filterNames[key]).map(([key, value]) => [filterNames[key], Array.isArray(value) ? value.join(', ') : value])) };
+  const metadata = { query, generatedAt, basePath: config.basePath, origin: config.origin, timezone: config.timezone || 'America/Tegucigalpa', flagTypes: flagTypes(state) };
   const useSnapshot = query.reviewSelection || !store.readExportConversations;
   if (!useSnapshot) state = null;
   const exposures = new Map();
