@@ -17,7 +17,11 @@ test('each lookup starts a durable attempt before the connector; failure, retry 
     throw Object.assign(new Error('secret-token upstream detail'), { code: 'AI_UNAVAILABLE', requestId: 'failed-reference' });
   } }));
   const answer = { requestId: 'successful-reference', complete: true, truncated: false, scannedCount: 4,
-    matches: [{ product: 'Producto de prueba', recordId: 'r', branch: 'FA01', enteredAt: '2026-12-08 16:00:00+00', token: 'secret-token' }] };
+    similarityVersion: 1, unidentifiedCount: 0,
+    rejected: [{ product: 'Faptest 50mg', recordId: 'other', token: 'secret-token',
+      similarity: { kind: 'conflict', reason: 'concentracion_o_presentacion_distinta', token: 'secret-token' } }],
+    matches: [{ product: 'Producto de prueba', recordId: 'r', branch: 'FA01', enteredAt: '2026-12-08 16:00:00+00', token: 'secret-token',
+      similarity: { version: 1, kind: 'similar', score: 90, reason: 'escritura_parecida_requiere_revision', token: 'secret-token' } }] };
   assert.equal(await queryForFlag({ journal, check, scope, integration: 'fap', lookup: async () => answer }), answer);
   const rows = journal.rows();
   assert.equal(rows.length, 2); assert.notEqual(rows[0].id, rows[1].id);
@@ -25,6 +29,8 @@ test('each lookup starts a durable attempt before the connector; failure, retry 
   assert.equal(rows[1].response.items[0].enteredAt, '2026-12-08T16:00:00.000Z');
   assert.equal(rows[1].response.scannedCount, 4);
   assert.equal(rows[1].response.count, 1);
+  assert.equal(rows[1].response.items[0].similarity.score, 90);
+  assert.equal(rows[1].response.rejected[0].similarity.kind, 'conflict');
   assert.ok(!JSON.stringify(rows).includes('secret-token'));
   assert.equal(flagQueryEvidence(rows, { variable, conversation, evaluation }).length, 2);
 });

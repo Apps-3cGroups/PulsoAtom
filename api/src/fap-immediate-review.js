@@ -6,6 +6,7 @@ import { findAdvisorFapImmediate, fapReportTime } from './services/advisor-fap-s
 import { normalizeFapProductName, hasIdentifiedFapProductName } from './services/fap-product-name.js';
 import { AppError } from './errors.js';
 import { queryForFlag } from './onelake-flag-queries.js';
+import { compareFapProducts, selectFapProductMatch, FAP_SIMILARITY_VERSION } from './services/fap-product-similarity.js';
 
 export async function verifyImmediateFap({ check, mapping, unit, repository, country,
   now = new Date(), origin = 'automatic', regionalProductCode, branch, selectedMatchId, adminId,
@@ -16,7 +17,7 @@ export async function verifyImmediateFap({ check, mapping, unit, repository, cou
     candidateId: check.candidateId || check.id, conversationId: check.conversationId,
     documentId: check.documentId, sourceHash: check.sourceHash, messageId: check.messageId,
     reportedAt: check.reportedAt, type: check.type, evaluationIds: check.evaluationIds, agreed: check.agreed === true,
-    origin, policyVersion: FAP_POLICY_VERSION, country, checkedAt, deadline: null, status: 'pendiente',
+    origin, policyVersion: FAP_POLICY_VERSION, similarityVersion: FAP_SIMILARITY_VERSION, country, checkedAt, deadline: null, status: 'pendiente',
     ...(adminId ? { adminId } : {}),
     scope: { unit, branch, regionalProductCode, productLookup: check.productName },
   };
@@ -41,27 +42,36 @@ export async function verifyImmediateFap({ check, mapping, unit, repository, cou
     return pending('error_de_consulta', true);
   }
   outcome.requestId = result.requestId;
-  outcome.matches = result.matches.map(row => ({ recordId: row.recordId, product: row.product,
+  const selection = regionalProductCode ? { candidates: result.matches, selected: result.matches.length === 1 ? result.matches[0] : null }
+    : selectFapProductMatch(check.productName, result.matches);
+  outcome.matches = selection.candidates.map(row => ({ recordId: row.recordId, product: row.product,
     regionalProductCode: row.regionalProductCode, branch: row.branch,
-    enteredAt: new Date(fapReportTime(row.enteredAt)).toISOString() }));
+    ...(row.similarity ? { similarity: row.similarity } : {}),
+    enteredAt: Number.isFinite(fapReportTime(row.enteredAt)) ? new Date(fapReportTime(row.enteredAt)).toISOString() : null }));
   outcome.query = { complete: result.complete === true, from: result.from, through: result.through,
-    matchCount: result.matches.length };
+    matchCount: selection.candidates.length, scannedCount: result.scannedCount, unidentifiedCount: result.unidentifiedCount,
+    rejectedCount: result.rejected?.length };
   if (!result.requestId) return pending('consulta_sin_referencia', true);
   if (result.truncated) return pending('consulta_truncada');
-  if (!result.complete || result.from !== new Date(check.reportedAt).toISOString() || result.through !== checkedAt) return pending('datos_de_consulta_incompletos');
-  const match = selectedMatchId ? result.matches.find(row => row.id === selectedMatchId)
-    : result.matches.length === 1 && (regionalProductCode || normalizeFapProductName(result.matches[0].product) === normalizeFapProductName(check.productName))
-      ? result.matches[0] : null;
-  if (origin === 'manual' && !regionalProductCode && (selectedMatchId && !match || result.matches.length && !selectedMatchId)) {
+  if (!result.complete || result.unidentifiedCount > 0 || result.from !== new Date(check.reportedAt).toISOString() || result.through !== checkedAt
+    || result.matches.some(row => !row.recordId || !row.branch || !Number.isFinite(fapReportTime(row.enteredAt))
+      || fapReportTime(row.enteredAt) < Date.parse(check.reportedAt) || fapReportTime(row.enteredAt) > now.getTime()
+      || (regionalProductCode ? row.regionalProductCode !== regionalProductCode : compareFapProducts(check.productName, row.product).kind === 'unidentified'))) {
+    return pending('datos_de_consulta_incompletos');
+  }
+  const match = selectedMatchId ? selection.candidates.find(row => row.id === selectedMatchId) : selection.selected;
+  if (origin === 'manual' && !regionalProductCode && (selectedMatchId && !match || selection.candidates.length && !selectedMatchId)) {
     throw new AppError(409, 'Actualiza la búsqueda y selecciona el registro del producto.', 'FAP_MATCH_REVIEW_REQUIRED');
   }
   if (selectedMatchId && !match) return pending('coincidencia_automatica_por_revisar');
   if (match) {
     const enteredAt = new Date(fapReportTime(match.enteredAt)).toISOString();
     Object.assign(outcome, { status: 'registrado', recordId: match.recordId, enteredAt,
+      matching: { method: regionalProductCode ? 'regional_code' : origin === 'manual' ? 'manual_selection' : 'equivalent_name',
+        ...(match.similarity ? { similarity: match.similarity } : {}) },
       report: { ...match, enteredAt }, scope: { ...outcome.scope, productName: match.product,
         regionalProductCode: match.regionalProductCode || regionalProductCode } });
-  } else if (!result.matches.length) {
+  } else if (!selection.candidates.length) {
     Object.assign(outcome, { status: 'omision_confirmada',
       flagId: Object.keys(fapIndicators).find(id => fapIndicators[id].type === check.type) });
   } else return pending('coincidencia_automatica_por_revisar');

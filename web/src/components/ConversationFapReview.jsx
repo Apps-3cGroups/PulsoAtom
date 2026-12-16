@@ -5,6 +5,7 @@ import { api, queryString } from '../services/api';
 import { EmptyState, ErrorState, LoadingState } from './common';
 import Select from './Select';
 import { shortageLabels } from './FapShortagePilotResults';
+import { fapSimilarityLabel } from '../services/fapVerification';
 
 const required = { required: true, message: 'Completa este campo.' };
 const codeRule = max => ({ pattern: new RegExp(`^\\s*[a-zA-Z0-9_-]{1,${max}}\\s*$`), message: 'Ingresa un código válido.' });
@@ -101,6 +102,8 @@ export default function ConversationFapReview({ conversation, clock, onCancel, o
             </Space>
             {matchRequest.error && matchPath && <ErrorState error={matchRequest.error} retry={matchRequest.reload} />}
             {matches?.truncated && <Alert showIcon type="warning" message="OneLake limitó la búsqueda. Puedes acotarla por sucursal." />}
+            {matches?.reason === 'datos_de_consulta_incompletos' && !matches.truncated && <Alert showIcon type="warning"
+              message="La respuesta tiene datos incompletos. No permite confirmar si se registró el faltante." />}
             {matches && !matches.truncated && (matchChoices.length ? <Form.Item name="matchId" label="Registro de FA Procesos" rules={[required]}>
               <Select options={matchChoices.map(item => ({ value: item.id,
                 label: [item.product, item.regionalProductCode && `Código ${item.regionalProductCode}`,
@@ -108,6 +111,9 @@ export default function ConversationFapReview({ conversation, clock, onCancel, o
             </Form.Item> : <Alert showIcon type="info" message={matches.reason === 'fuera_de_retencion'
               ? 'La fecha quedó fuera de los días publicados en OneLake.' : 'Sin coincidencias por nombre al consultar.'}
               description="Al guardar se vuelve a consultar. Una búsqueda completa sin coincidencias marca el faltante sin registro; los datos incompletos quedan pendientes." />)}
+            {matchChoices.find(item => item.id === matchId)?.similarity && <p className="muted">
+              {fapSimilarityLabel(matchChoices.find(item => item.id === matchId).similarity)}
+            </p>}
           </> : <>
             <Form.Item name="regionalProductCode" label="Código regional de producto" rules={[required, codeRule(40)]}>
               <Input maxLength={40} />

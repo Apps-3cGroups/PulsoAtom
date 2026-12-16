@@ -4,6 +4,7 @@ import { AppError } from '../errors.js';
 import { discoverGatewayTools } from './gatewayDiscovery.js';
 import { GatewayApiClient } from './gatewayApiClient.js';
 import { fapProductNameScore, hasIdentifiedFapProductName } from './fap-product-name.js';
+import { compareFapProducts, FAP_SIMILARITY_VERSION } from './fap-product-similarity.js';
 
 const maxRows = 100;
 const columns = {
@@ -109,19 +110,25 @@ export async function findAdvisorFapImmediate({ mapping, input, env = process.en
     matchesScope: item => item.unit?.toUpperCase() === unit && (!branch || item.branch?.toUpperCase() === branch)
       && (!regionalProductCode || item.regionalProductCode === regionalProductCode),
   });
-  const complete = !!result.requestId && !result.truncated && result.items.every(item => {
+  const comparisons = new Map(result.items.map(item => [item, regionalProductCode ? null : compareFapProducts(productName, item.product)]));
+  const unidentifiedCount = result.items.filter(item => !item.product || comparisons.get(item)?.kind === 'unidentified').length;
+  const complete = !!result.requestId && !result.truncated && !result.ambiguous && !unidentifiedCount && result.items.every(item => {
     const entered = fapReportTime(item.enteredAt);
     return item.recordId && item.product && item.branch && Number.isFinite(entered) && entered >= start && entered <= end;
   });
   const matches = result.items.flatMap(item => {
     const enteredAt = fapReportTime(item.enteredAt);
     if (!item.recordId || !item.branch || !Number.isFinite(enteredAt) || enteredAt < start || enteredAt > end) return [];
-    const score = regionalProductCode ? 100 : fapProductNameScore(productName, item.product);
+    const similarity = comparisons.get(item);
+    const score = regionalProductCode ? 100 : similarity.score;
     if (!score) return [];
-    return [{ ...item, score, id: createHash('sha256').update(JSON.stringify([item.unit, item.branch,
+    return [{ ...item, score, ...(similarity ? { similarity } : {}), id: createHash('sha256').update(JSON.stringify([item.unit, item.branch,
       item.recordId, item.enteredAt, item.regionalProductCode, item.product])).digest('hex') }];
   }).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  const rejected = result.items.filter(item => comparisons.get(item)?.kind === 'conflict')
+    .map(item => ({ ...item, similarity: comparisons.get(item) }));
   return { requestId: result.requestId, truncated: result.truncated, complete, matches, scannedCount: result.items.length,
+    similarityVersion: FAP_SIMILARITY_VERSION, unidentifiedCount, rejected,
     from: new Date(start).toISOString(), through: new Date(end).toISOString() };
 }
 

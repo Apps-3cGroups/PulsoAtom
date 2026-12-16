@@ -5,6 +5,7 @@ import { fapIndicators } from './fap-indicators.js';
 import { FAP_POLICY_VERSION, fapCountryUnits } from './fap-policy.js';
 import { verifyImmediateFap } from './fap-immediate-review.js';
 import { fapPilotWindow } from './fap-shortage-pilot.js';
+import { FAP_SIMILARITY_VERSION } from './services/fap-product-similarity.js';
 
 const shortageTypes = { faltante_no_manejado: 'no_manejado', faltante_agotado: 'agotado' };
 const hasName = (text, name) => ` ${text} `.includes(` ${name} `);
@@ -56,8 +57,8 @@ export function enqueueFapAfterEvaluation(state, job, conversation) {
       const candidateId = digest([`${conversation.id}:${messageId}:${type}`, evaluation.sourceHash]);
       const agreed = operationalConsensus(evaluation, result.variableId)?.detected === true
         && detections.every(cell => cell.result.evidence?.some(row => String(row.messageId) === messageId));
-      checks.push({ id: digest([candidateId, evaluationIds, FAP_POLICY_VERSION]), candidateId, conversationId: conversation.id,
-        country: conversation.country, policyVersion: FAP_POLICY_VERSION,
+      checks.push({ id: digest([candidateId, evaluationIds, FAP_POLICY_VERSION, FAP_SIMILARITY_VERSION]), candidateId, conversationId: conversation.id,
+        country: conversation.country, policyVersion: FAP_POLICY_VERSION, similarityVersion: FAP_SIMILARITY_VERSION,
         documentId: conversation.sourceDocumentId, sourceHash: evaluation.sourceHash, messageId,
         reportedAt: evidence.timestamp, type, evaluationIds, agreed,
         productName: productMention(savedEvaluations, conversation.messages, evidence) });

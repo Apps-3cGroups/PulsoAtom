@@ -3,6 +3,7 @@ import { fapIndicators, pendingFapResult } from './fap-indicators.js';
 import { visibleFapChecks } from './fap-shortage-pilot.js';
 import { immediateFapReason } from './fap-policy.js';
 import { hasIdentifiedFapProductScope } from './services/fap-product-name.js';
+import { validFapSimilarityDecision } from './services/fap-product-similarity.js';
 
 const hour = 3600000;
 const reasons = {
@@ -30,7 +31,7 @@ const pendingReason = row => reasons[row?.reason] || (row && row.status !== 'pen
 // A persisted decision must still refer to this source, author mapping, model
 // evidence and product scope. Do not turn missing or stale records into zeros.
 function proven(row, type, mappings, country) {
-  if (!hasIdentifiedFapProductScope(row.scope)) return false;
+  if (!hasIdentifiedFapProductScope(row.scope) || !validFapSimilarityDecision(row)) return false;
   const mapping = mappings.find(m => m.id === row.mappingId);
   if (!mapping?.active || mapping.country !== country || mapping.version !== row.mappingVersion
     || mapping.faUsername !== row.faUsername || String(mapping.atomAdvisorId) !== String(row.atomAdvisorId)) return false;
@@ -98,9 +99,11 @@ export function fapChecklistResult({ variable, conversation, evaluation, checks 
         messageId: message.id, quote: message.text, reportedAt: row.reportedAt,
         checkedAt: row.checkedAt, requestId: row.requestId,
         productName: row.scope?.productLookup || row.scope?.productName || null,
+        productLookup: row.scope?.productLookup || null,
         ...(confirmed ? { faUsername: row.faUsername, unit: row.scope?.unit,
           productCode: row.scope?.regionalProductCode,
           ...(row.status === 'registrado' ? { recordId: row.recordId, enteredAt: row.enteredAt,
+            matching: row.matching,
             productName: row.report?.product || row.scope?.productName || row.scope?.productLookup,
             branch: row.report?.branch || row.scope?.branch } : {}) } : {}) };
     }) });

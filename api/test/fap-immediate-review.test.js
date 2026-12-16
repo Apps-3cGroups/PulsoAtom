@@ -9,6 +9,7 @@ import { sourceFingerprint } from '../src/evaluation-context.js';
 import { FapShortagePilotStore } from '../src/fap-shortage-pilot-store.js';
 import { hasIdentifiedFapProductName } from '../src/services/fap-product-name.js';
 import { memoryJournal } from './fixtures/onelake-journal.js';
+import { digest } from '../src/evaluation-context.js';
 
 const ID = 'asistente_no_registro_faltante_agotado';
 const env = { GATEWAY_BASE_URL: 'https://gateway.example.invalid', GATEWAY_PORTAL_KEY: 'portal-pulso', AGENT_SHARED_TOKEN: 'test-only-synthetic-token' };
@@ -41,6 +42,79 @@ test('sin resultados es una consulta completa; truncamiento y fechas sin zona no
       input: { reportedAt, checkedAt, unit: 'TESTPA', productName: 'Faptest 5mg' }, env, fetchImpl: remote.fetchImpl });
     assert.equal(r.complete, complete);
   }
+});
+
+test('la similitud recorre los registros del asesor, sin filtrar por nombre exacto ni código; conserva descartes y datos incompletos', async () => {
+  const rows = [sample, { ...sample, recordId: '2', product: 'Faptesst 5mg' },
+    { ...sample, recordId: '3', product: 'Faptest 50mg' }, { ...sample, recordId: '4', product: 'Otroproducto 5mg' }];
+  const remote = connector(rows);
+  const input = { reportedAt, checkedAt, unit: 'TESTPA', productName: 'Faptest 5mg' };
+  const result = await findAdvisorFapImmediate({ mapping: { faUsername: 'TEST.USER' }, input, env, fetchImpl: remote.fetchImpl });
+  assert.equal(result.scannedCount, 4);
+  assert.deepEqual(result.matches.map(row => row.similarity.kind), ['equivalent', 'similar']);
+  assert.deepEqual(result.rejected.map(row => row.product), ['Faptest 50mg']);
+  assert.equal(result.complete, true);
+  const where = remote.calls[0].split('WHERE')[1];
+  assert.doesNotMatch(where, /descripcion_producto|codigo_producto_regional|Faptest/);
+  for (const product of [null, 'el medicamento que solicita']) {
+    const invalid = connector([{ ...sample, product }]);
+    const result = await findAdvisorFapImmediate({ mapping: { faUsername: 'TEST.USER' }, input, env, fetchImpl: invalid.fetchImpl });
+    assert.equal(result.complete, false);
+    assert.equal(result.unidentifiedCount, 1);
+  }
+  const ambiguous = connector([sample, { ...sample, recordId: '2', userKey: 'other-person' }]);
+  assert.equal((await findAdvisorFapImmediate({ mapping: { faUsername: 'TEST.USER' }, input, env, fetchImpl: ambiguous.fetchImpl })).complete, false);
+});
+
+test('desde el conector hasta el flag: registro, parecido, ausencia, dosis distinta y respuesta incompleta conservan su evidencia', async () => {
+  for (const [names, status, value] of [
+    [['FAPTEST 5 mg', 'Faptest 5mg'], 'registrado', 0],
+    [['Faptesst 5mg'], 'pendiente', null], [['Faptest'], 'pendiente', null],
+    [[], 'omision_confirmada', 1], [['Faptest 50mg'], 'omision_confirmada', 1],
+    [['el medicamento que solicita'], 'pendiente', null],
+  ]) {
+    const f = fixture(), mapping = f.state.advisorMappings[0], journal = memoryJournal();
+    const check = { ...f.row, productName: 'Faptest 5mg', agreed: true };
+    const remote = connector(names.map((product, i) => ({ ...sample, product, recordId: String(i + 1),
+      unit: 'FA', username: mapping.faUsername, enteredAt: '2026-11-27T13:00:00Z' })));
+    await verifyImmediateFap({ check, mapping, country: 'HN', unit: 'FA', now: new Date(f.row.checkedAt), journal,
+      repository: { async save(rows) { f.state.fapShortageReviews = rows; } },
+      lookup: args => findAdvisorFapImmediate({ ...args, env, fetchImpl: remote.fetchImpl }) });
+    f.state.oneLakeQueries = journal.rows();
+    const result = f.result().result, saved = f.state.fapShortageReviews[0];
+    assert.equal(saved.status, status, names.join(','));
+    assert.equal(result.value, value, names.join(','));
+    assert.equal(result.verification.cases[0].status, status);
+    const consultation = result.verification.consultations[0];
+    assert.equal(consultation.scope.productName, 'Faptest 5mg');
+    assert.equal(consultation.requestId, 'test-immediate');
+    assert.equal(consultation.response.scannedCount, names.length);
+    if (status === 'registrado') {
+      assert.equal(result.verification.cases[0].recordId, '1');
+      assert.equal(result.verification.cases[0].matching.method, 'equivalent_name');
+      assert.equal(consultation.response.items[0].similarity.kind, 'equivalent');
+      saved.report.product = 'Faptest 50mg';
+      assert.equal(f.result().result.value, null);
+      assert.equal(f.result().result.verification.cases[0].recordId, undefined);
+    }
+    if (names[0] === 'Faptest 50mg') assert.equal(consultation.response.rejected[0].product, names[0]);
+  }
+});
+
+test('revisión manual vuelve a consultar y permite confirmar un candidato parecido, pero no una dosis incompatible', async () => {
+  const f = fixture(), mapping = f.state.advisorMappings[0], rows = [];
+  const check = { ...f.row, productName: 'Faptest 5mg', agreed: true };
+  const execute = (product, selectedMatchId) => verifyImmediateFap({ check, mapping, country: 'HN', unit: 'FA',
+    now: new Date(f.row.checkedAt), origin: 'manual', selectedMatchId,
+    repository: { async save(decisions) { rows.push(...decisions); } },
+    lookup: async ({ input }) => ({ requestId: 'q', complete: true, truncated: false, from: check.reportedAt,
+      through: input.checkedAt, matches: [{ ...sample, id: 'choice', product, enteredAt: '2026-11-27T13:00:00Z' }] }) });
+  await assert.rejects(execute('Faptesst 5mg'), { code: 'FAP_MATCH_REVIEW_REQUIRED' });
+  await assert.rejects(execute('Faptest 50mg', 'choice'), { code: 'FAP_MATCH_REVIEW_REQUIRED' });
+  await execute('Faptesst 5mg', 'choice');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, 'registrado');
+  assert.equal(rows[0].matching.method, 'manual_selection');
 });
 test('configurar países es explícito y un país desconocido nunca hereda la unidad de Honduras', () => {
   assert.deepEqual(fapCountryUnits({}), { HN: 'FA', SV: 'FE', CR: 'CR', GT: 'FG', PA: 'FP', NI: 'FV', MX: 'FM', DO: 'FD' });
@@ -209,6 +283,9 @@ test('la recuperación de una evaluación regional completa no vuelve a inferir 
   await recoverAutomaticFap(store, new Date('2026-12-01T12:00:00Z'));
   await recoverAutomaticFap(store, new Date('2026-12-01T12:00:00Z'));
   assert.equal(queued.size, 1);
+  const [newCheck] = queued.values();
+  assert.equal(newCheck.similarityVersion, 1);
+  assert.notEqual(newCheck.id, digest([newCheck.candidateId, newCheck.evaluationIds, 2]));
   assert.deepEqual(pages, ['', '123', '', '123']);
   assert.equal(f.state.evaluations.length, 2);
 });

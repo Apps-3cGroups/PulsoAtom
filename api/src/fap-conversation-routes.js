@@ -49,6 +49,7 @@ export function mountFapConversationRoutes(app, prefix, { store, requireAdmin, c
       scope: { ...query, country, faUsername: mapping.faUsername }, lookup: () => lookup({ mapping, input: query }) });
     const items = result.matches.map(row => ({ id: row.id, product: row.product,
       regionalProductCode: row.regionalProductCode, branch: row.branch, recordId: row.recordId,
+      ...(row.similarity ? { similarity: { kind: row.similarity.kind, reason: row.similarity.reason } } : {}),
       enteredAt: new Date(fapReportTime(row.enteredAt)).toISOString() }));
     res.set('Cache-Control', 'no-store').json({ items, truncated: result.truncated,
       reason: result.complete ? null : 'datos_de_consulta_incompletos' });

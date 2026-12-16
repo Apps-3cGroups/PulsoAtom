@@ -1,5 +1,5 @@
 import { Alert, Button, Descriptions, Tag } from 'antd';
-import { fapStatusLabel } from '../services/fapVerification';
+import { fapStatusLabel, fapSimilarityLabel } from '../services/fapVerification';
 import OneLakeConsultations from './OneLakeConsultations';
 
 export default function FapVerificationEvidence({ result, clock, onShowMessage, onValidate }) {
@@ -16,6 +16,9 @@ export default function FapVerificationEvidence({ result, clock, onShowMessage, 
       <p>{item.reason}</p>
       <Descriptions size="small" column={1}>
         <Descriptions.Item label="Producto">{item.productName || 'Pendiente de identificar'}</Descriptions.Item>
+        {item.productLookup && item.productLookup !== item.productName && <Descriptions.Item label="Nombre consultado">{item.productLookup}</Descriptions.Item>}
+        {item.matching?.similarity && <Descriptions.Item label="Cómo se validó">{item.matching.method === 'manual_selection'
+          ? 'Registro seleccionado en la revisión manual.' : fapSimilarityLabel(item.matching.similarity)}</Descriptions.Item>}
         {item.productCode && <Descriptions.Item label="Código del producto">{item.productCode}</Descriptions.Item>}
         {item.recordId && <Descriptions.Item label="Registro en FA Procesos">{item.recordId}</Descriptions.Item>}
         {item.faUsername && <Descriptions.Item label="Usuario de FA Procesos">{item.faUsername}</Descriptions.Item>}
