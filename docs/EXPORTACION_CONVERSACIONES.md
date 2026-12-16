@@ -1,6 +1,6 @@
 # Exportación de conversaciones a Excel
 
-Desde Histórico de conversaciones y Búsqueda, **Exportar a Excel** prepara un `.xlsx` con los flags levantados y vigentes de las conversaciones que coinciden con los filtros actuales, en el orden del listado. Incluye críticos, menores y positivos, tanto automáticos como levantados por revisión humana. La página y el tamaño de página no limitan el archivo. Cambiar filtros mientras se prepara no cambia la selección de esa descarga.
+Desde Histórico de conversaciones y Búsqueda, **Descargar Excel**, junto al buscador, prepara un `.xlsx` con los flags levantados y vigentes de las conversaciones que coinciden con los filtros actuales, en el orden del listado. Incluye críticos, menores y positivos, tanto automáticos como levantados por revisión humana. La página y el tamaño de página no limitan el archivo. Cambiar filtros mientras se prepara no cambia la selección de esa descarga. Los avisos de preparación, cancelación, descarga y error aparecen como notificaciones flotantes, sin desplazar la tabla.
 
 ## Contenido: una sola hoja plana
 

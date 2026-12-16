@@ -115,18 +115,16 @@ const latestRequest = () => requests.at(-1);
 test('Excel button sends the displayed filters and saved selection without pagination, then downloads the workbook', async () => {
   await render('/historico?reviewSelection=review94&country=HN&page=2&pageSize=15&from=2026-11-17&to=2026-11-19');
   const list = latestRequest();
-  assert.match(document.querySelector('.conversation-export').textContent, /47 conversaciones filtradas de todas las páginas/);
-  assert.match(document.querySelector('.conversation-export').textContent, /Una sola hoja: una fila por flag levantado/);
-  assert.match(document.querySelector('.conversation-export').textContent, /exporta solo flags detectados y vigentes: críticos, menores y positivos/);
-  assert.match(document.querySelector('.conversation-export').textContent, /recuento distinto de ID conversación/);
-  await click(button('Exportar a Excel'));
+  assert.equal(document.querySelector('.conversation-export').textContent.trim(), 'Descargar Excel');
+  assert.ok(button('Descargar Excel').closest('.conversation-search-row').querySelector('input'));
+  await click(button('Descargar Excel'));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   const created = exportRequests.find(r => r.options.method === 'POST');
   const payload = JSON.parse(created.options.body);
   for (const key of ['country', 'reviewSelection', 'from', 'to', 'dateBasis']) assert.equal(payload.query[key], list.searchParams.get(key));
   assert.equal(payload.query.page, undefined); assert.equal(payload.query.pageSize, undefined); assert.equal(payload.search, false);
   assert.deepEqual(downloads, [{ href: 'blob:test-export', filename: 'pulso-test.xlsx' }]);
-  assert.match(document.querySelector('.conversation-export').textContent, /Excel preparado: 12 conversaciones con flags y 18 flags levantados/);
+  assert.match(document.querySelector('.ant-notification').textContent, /12 conversaciones · 18 flags levantados/);
   await click(button('Descargar de nuevo'));
   assert.equal(downloads.length, 2);
 });
@@ -134,28 +132,28 @@ test('Excel button sends the displayed filters and saved selection without pagin
 test('Excel preparation can be cancelled with the API JSON contract and does not download', async () => {
   exportMode = 'writing';
   await render('/historico?reviewSelection=review94&country=HN');
-  await click(button('Exportar a Excel'));
-  assert.equal(button('Exportar a Excel').disabled, true);
+  await click(button('Descargar Excel'));
+  assert.equal(button('Descargar Excel').disabled, true);
   await click(button('Cancelar exportación'));
   const cancelled = exportRequests.find(r => r.options.method === 'DELETE');
   assert.equal(cancelled.options.body, '{}');
-  assert.match(document.querySelector('.conversation-export').textContent, /Exportación cancelada/);
-  assert.equal(downloads.length, 0); assert.equal(button('Exportar a Excel').disabled, false);
+  assert.match(document.querySelector('.ant-notification').textContent, /Exportación cancelada/);
+  assert.equal(downloads.length, 0); assert.equal(button('Descargar Excel').disabled, false);
 });
 
 test('Excel export stays disabled when the current filters have no matches', async () => {
   await render('/historico?country=HN');
-  assert.equal(button('Exportar a Excel').disabled, true);
+  assert.equal(button('Descargar Excel').disabled, true);
 });
 
 test('evaluated conversations without raised flags show an explanation without downloading an empty workbook', async () => {
   exportMode = 'empty';
   await render('/historico?reviewSelection=review94&country=HN&status=evaluated');
-  await click(button('Exportar a Excel'));
+  await click(button('Descargar Excel'));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   const created = exportRequests.find(r => r.options.method === 'POST');
   assert.equal(JSON.parse(created.options.body).query.status, 'evaluated');
-  assert.match(document.querySelector('.conversation-export .ant-alert-info').textContent, /No hay flags detectados y vigentes/);
+  assert.match(document.querySelector('.ant-notification-notice-info').textContent, /No hay flags detectados y vigentes/);
   assert.equal(downloads.length, 0); assert.equal(button('Descargar de nuevo'), undefined);
   assert.ok(!exportRequests.some(r => r.url.pathname.endsWith('/file')));
 });
