@@ -1,5 +1,6 @@
 import { Button, Descriptions, Tag } from 'antd';
 import { formatPriceCents } from '../services/priceEvidence';
+import { fapSimilarityLabel } from '../services/fapVerification';
 
 const sources = { 'onelake-product': 'Identidad del producto en el catálogo', fap: 'Faltantes de FA Procesos', 'onelake-price': 'Precio actual del catálogo', 'onelake-substitution': 'Sustitutos declarados del catálogo', 'branch-hours': 'Horarios de tblSucursales' };
 const origins = { automatic: 'Automática', manual: 'Validación manual', manual_search: 'Búsqueda manual' };
@@ -26,9 +27,12 @@ export default function OneLakeConsultations({ consultations = [], clock, onShow
       {query.response && <>
         <Tag color={query.response.complete ? 'green' : 'orange'}>{query.response.complete ? 'Respuesta completa' : query.response.truncated ? 'Respuesta truncada' : 'Respuesta incompleta'}</Tag>
         <p>{query.response.count === 0 ? 'Sin coincidencias en esta consulta.' : `${query.response.count ?? 'Sin confirmar'} coincidencias devueltas.`}</p>
+        {query.integration === 'fap' && Number.isInteger(query.response.scannedCount) && <p>Registros de FA Procesos revisados: {query.response.scannedCount}.
+          {query.response.unidentifiedCount > 0 && ` ${query.response.unidentifiedCount} sin nombre de producto identificable; la verificación sigue pendiente.`}</p>}
         {(query.response.items || []).map((item, index) => <div key={index} className="onelake-response-item">
           <b>{item.product || item.name || 'Producto sin descripción'}</b>
           <Descriptions size="small" column={1}>
+            {query.integration === 'fap' && item.similarity && <Descriptions.Item label="Comparación del producto">{fapSimilarityLabel(item.similarity)}</Descriptions.Item>}
             {(item.regionalProductCode || item.code) && <Descriptions.Item label="Código">{item.regionalProductCode || item.code}</Descriptions.Item>}
             {item.recordId && <Descriptions.Item label="Registro encontrado">{item.recordId}</Descriptions.Item>}
             {item.branch && <Descriptions.Item label="Sucursal">{item.branch}</Descriptions.Item>}
@@ -44,6 +48,10 @@ export default function OneLakeConsultations({ consultations = [], clock, onShow
             {(item.substitutes || []).map((target, i) => <Descriptions.Item key={i} label="Destino / marca">{target.name} · {target.ownBrand || 'Marca sin confirmar'}</Descriptions.Item>)}
           </Descriptions>
         </div>)}
+        {query.integration === 'fap' && query.response.rejected?.length > 0 && <details>
+          <summary>Registros descartados por concentración o presentación ({query.response.rejected.length})</summary>
+          {query.response.rejected.map((item, index) => <p key={index}>{item.product} · Registro {item.recordId || 'sin referencia'} · {fapSimilarityLabel(item.similarity)}</p>)}
+        </details>}
       </>}
       {query.messageId && query.quote && <><blockquote className="evidence-quote">{query.quote}</blockquote>
         <Button type="link" onClick={() => onShowMessage(query.messageId)}>Ver mensaje de origen de la consulta</Button></>}

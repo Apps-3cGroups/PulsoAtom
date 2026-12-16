@@ -29,7 +29,10 @@ for (const [name, integration] of [['fap', 'fap'], ['price', 'onelake-price'], [
       scope: { country: 'HN', unit: 'FA', productName: 'Producto sintético', faUsername: 'TEST.USER' },
       startedAt: '2026-12-08T16:00:00Z', finishedAt: '2026-12-08T16:00:01Z', requestId: 'query-reference',
       messageId: 'm1', quote: 'Mensaje de origen sintético.', currency: 'HNL',
-      response: { complete: false, truncated: true, count: 1, items: [{ product: 'Producto sintético', name: 'Producto sintético',
+      response: { complete: false, truncated: true, count: 1, scannedCount: 4, unidentifiedCount: 1,
+        rejected: [{ product: 'Faptest 50mg', recordId: 'rejected-test', similarity: { reason: 'concentracion_o_presentacion_distinta' } }],
+        items: [{ product: 'Producto sintético', name: 'Producto sintético',
+        similarity: { reason: 'escritura_parecida_requiere_revision' },
         recordId: 'record-test', code: '001', branch: 'FA01', priceCents: 12550,
         substituteName: 'Sustituto sintético', substituteCode: '002', substitutes: [{ name: 'Sustituto sintético', ownBrand: 'Marca Propia' }] }] } };
     const verification = { cases: [], consultations: [query, { ...query, id: 'query-2', status: 'error', response: undefined, errorCode: 'ONELAKE_QUERY_FAILED' }] };
@@ -42,6 +45,10 @@ for (const [name, integration] of [['fap', 'fap'], ['price', 'onelake-price'], [
         'query-reference', 'TEST.USER', 'Mensaje de origen sintético.', 'Ver mensaje de origen de la consulta']) assert.ok(text.includes(phrase), phrase);
       if (name === 'price') assert.match(text, /HNL\s*125[.,]50/);
       if (name === 'substitution') assert.match(text, /Sustituto sintético/);
+      if (name === 'fap') {
+        for (const phrase of ['Registros de FA Procesos revisados: 4', 'sin nombre de producto identificable',
+          'Nombre parecido', 'Registros descartados', 'Faptest 50mg', 'concentración o presentación distinta']) assert.ok(text.includes(phrase), phrase);
+      }
       assert.ok(!text.includes('Sí registrado en FA Procesos'));
     } finally { globalThis.fetch = original; }
   });

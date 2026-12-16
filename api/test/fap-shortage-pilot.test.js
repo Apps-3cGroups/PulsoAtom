@@ -209,6 +209,12 @@ test('la ruta inmediata exige seleccionar y volver a comprobar el registro y gua
   app.use((error, _req, res, _next) => res.status(error.status || 422).json({ error: error.code }));
   const path = '/api/conversations/123/fap-shortages';
   const input = { candidateId: current.id, unit: 'FA', productName: 'Tirzepatida' };
+  const generic = { ...input, productName: 'el medicamento que solicita' };
+  await request(app).get(`${path}/matches`).query(generic).expect(422);
+  await request(app).post(path).send(generic).expect(422);
+  assert.equal(calls, 0);
+  assert.equal(writes.length, 0);
+  assert.equal(journal.rows().length, 0);
   const preview = await request(app).get(`${path}/matches`).query(input).expect(200);
   assert.equal(preview.body.items[0].id, matchId);
   assert.equal(preview.body.items[0].product, 'Tirzepatida 5 mg');

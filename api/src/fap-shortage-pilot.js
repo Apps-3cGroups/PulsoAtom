@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AppError } from './errors.js';
 import { digest, sourceFingerprint } from './evaluation-context.js';
+import { validFapSimilarityDecision } from './services/fap-product-similarity.js';
 import { fapNameWindow, fapPilotShortageWindow, fapReportTime, verifyAdvisorFapWindow } from './services/advisor-fap-shortages.js';
-import { normalizeFapProductName } from './services/fap-product-name.js';
+import { normalizeFapProductName, hasIdentifiedFapProductScope } from './services/fap-product-name.js';
 
 export const pilotFlags = Object.freeze({
   no_manejado: 'asistente_no_registro_faltante_no_manejado',
@@ -191,6 +192,16 @@ export async function runFapPilot({ manifest, candidates, mappings, repository, 
 }
 
 export function visibleFapChecks(rows) {
+  // Revalidate saved evidence when reading it, including decisions from older
+  // workers. Keep the original audit record; insufficient identity cannot
+  // publish an omission or a verified registration in any portal view.
+  rows = rows.map(row => ['registrado', 'omision_confirmada'].includes(row.status)
+    && !hasIdentifiedFapProductScope(row.scope)
+    ? { ...row, status: 'pendiente', reason: 'nombre_del_faltante_sin_identificar',
+      flagId: null, recordId: null, enteredAt: null, report: null, matches: [] } : row);
+  rows = rows.map(row => !validFapSimilarityDecision(row)
+    ? { ...row, status: 'pendiente', reason: 'coincidencia_automatica_por_revisar',
+      flagId: null, recordId: null, enteredAt: null, report: null } : row);
   const immediate = new Set(rows.filter(row => row.policyVersion === 2).map(row => row.candidateId));
   rows = rows.filter(row => row.policyVersion === 2 || !immediate.has(row.candidateId));
   const resolved = new Set(rows.filter(row => row.scope).map(row => row.candidateId));

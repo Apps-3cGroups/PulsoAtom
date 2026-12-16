@@ -13,6 +13,7 @@ import { AtomHistoryStore } from '../src/store.js';
 import { AtomReader } from '../src/atom.js';
 import { navigationSummaryProjection, decodeNavigationSummary } from '../src/navigation-projection.js';
 import { jsonRemoveProjection } from './fixtures/navigation-projection.js';
+import { presentFapPilot } from '../src/fap-shortage-pilot.js';
 
 const ID = 'asistente_no_registro_faltante_agotado';
 
@@ -68,6 +69,47 @@ test('conversation evidence never presents a stale registered record as confirme
   assert.equal(evidence.status, 'pendiente');
   assert.equal(evidence.recordId, undefined);
   assert.match(evidence.reason, /cambió o está incompleto/);
+});
+
+test('generic historical decisions become pending everywhere without erasing the audit record', () => {
+  for (const policyVersion of [1, 2]) for (const status of ['registrado', 'omision_confirmada']) {
+    const { row, result, state } = fixture();
+    Object.assign(row, { policyVersion, country: 'HN', status, origin: 'automatic', agreed: true,
+      scope: { unit: 'FA', productLookup: 'el medicamento que solicita' },
+      recordId: status === 'registrado' ? 'invalid-record' : undefined,
+      report: { product: 'el medicamento que solicita', branch: 'FA01' }, enteredAt: '2026-11-28T12:00:00Z',
+      query: { complete: true, from: row.reportedAt, through: row.checkedAt, matchCount: status === 'registrado' ? 1 : 0 } });
+    const original = structuredClone(state.fapShortageReviews);
+    const item = result();
+    assert.equal(item.result.value, null);
+    assert.equal(item.effective, false);
+    assert.match(item.result.reason, /Falta identificar un único producto/);
+    assert.equal(item.result.verification.cases[0].status, 'pendiente');
+    assert.equal(item.result.verification.cases[0].recordId, undefined);
+    assert.deepEqual(filteredConversations(state, { variable: ID }), []);
+    const pilot = presentFapPilot(state.fapShortageReviews, state.catalog);
+    assert.deepEqual(pilot.flags, []);
+    assert.equal(pilot.cases[0].status, 'pendiente');
+    assert.equal(pilot.cases[0].recordId, null);
+    assert.equal(pilot.cases[0].requestId, 'query-test');
+    assert.deepEqual(state.fapShortageReviews, original);
+  }
+});
+
+test('a generic saved omission cannot override a new pending check or hide another valid omission', () => {
+  const { row, state, result } = fixture();
+  const valid = structuredClone(row);
+  Object.assign(row, { policyVersion: 2, country: 'HN', origin: 'automatic', agreed: true,
+    scope: { unit: 'FA', productLookup: 'el medicamento que solicita' },
+    query: { complete: true, from: row.reportedAt, through: row.checkedAt, matchCount: 0 } });
+  state.fapShortageReviews.push({ ...row, id: 'pending', status: 'pendiente', flagId: null,
+    scope: { unit: 'FA', productLookup: null }, reason: 'nombre_del_faltante_sin_identificar' });
+  assert.equal(result().result.value, null);
+  assert.equal(result().effective, false);
+  state.fapShortageReviews.push({ ...valid, id: 'valid-product', candidateId: 'other-product' });
+  assert.equal(result().result.value, 1);
+  assert.equal(result().effective, true);
+  assert.deepEqual(result().result.verification.cases.map(c => c.status), ['pendiente', 'pendiente', 'omision_confirmada']);
 });
 
 test('open windows, missing coverage, truncated or unsuccessful queries never produce an omission or an invented zero', () => {
