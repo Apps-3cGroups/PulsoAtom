@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Space, Typography } from 'antd';
+import { Button, Space, notification } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import { api } from '../services/api';
 import { downloadBlob } from '../services/tdFileHelpers';
@@ -7,6 +7,7 @@ import { downloadBlob } from '../services/tdFileHelpers';
 const endpoint = '/conversations/exports';
 const inProgress = job => job && ['queued', 'reading', 'writing'].includes(job.status);
 export default function ConversationExport({ query, search, total, disabled }) {
+  const [notices, noticeHolder] = notification.useNotification({ placement: 'bottomRight' });
   const [job, setJob] = useState(null), [error, setError] = useState(null), [busy, setBusy] = useState(false), [downloaded, setDownloaded] = useState(false);
   const controller = useRef(null), current = useRef(null), timer = useRef(null), mounted = useRef(true);
   const dispose = () => { clearTimeout(timer.current); controller.current?.abort(); };
@@ -62,17 +63,23 @@ export default function ConversationExport({ query, search, total, disabled }) {
   const preparing = inProgress(job);
   const progress = job?.status === 'queued' ? 'En espera para preparar el Excel…' : job?.status === 'reading' ? 'Seleccionando conversaciones con los filtros elegidos…'
     : `Preparando Excel: ${job?.processed || 0} de ${job?.total || 0} conversaciones.`;
-  return <section className="conversation-export" aria-label="Exportar conversaciones">
-    <Space wrap>
-      <Button icon={<DownloadOutlined />} onClick={start} loading={busy || preparing} disabled={disabled || !total || busy || preparing}>Exportar a Excel</Button>
-      <Typography.Text type="secondary">De las {total || 0} conversaciones filtradas de todas las páginas, exporta solo flags detectados y vigentes: críticos, menores y positivos.</Typography.Text>
-      {preparing && <Button onClick={cancel} disabled={busy}>Cancelar exportación</Button>}
-      {job?.status === 'ready' && <Button onClick={retryDownload} disabled={busy}>Descargar de nuevo</Button>}
-    </Space>
-    <p>Una sola hoja: una fila por flag levantado, con los datos de su conversación. Las conversaciones sin flags levantados se excluyen. Para tablas dinámicas, cuenta los códigos de flag y usa el recuento distinto de ID conversación.</p>
-    {preparing && <p role="status">{progress} La descarga usa los filtros seleccionados al iniciarla.</p>}
-    {downloaded && <p role="status">Excel preparado: {job?.total} conversaciones con flags y {job?.flags} flags levantados. La descarga se inició en tu navegador.</p>}
-    {job?.status === 'cancelled' && <p role="status">Exportación cancelada.</p>}
-    {error && <Alert showIcon type={job?.error?.code === 'EMPTY_EXPORT' ? 'info' : 'error'} message={error} action={preparing && <Button onClick={retryPoll}>Reintentar consulta</Button>} />}
-  </section>;
+  useEffect(() => {
+    const options = { key: 'conversation-export', role: 'status', duration: 0 };
+    if (error) notices.open({ ...options, type: job?.error?.code === 'EMPTY_EXPORT' ? 'info' : 'error',
+      message: 'Descarga de Excel', description: error,
+      actions: preparing ? <Space><Button size="small" onClick={retryPoll}>Reintentar consulta</Button>
+        <Button size="small" onClick={cancel} disabled={busy}>Cancelar exportación</Button></Space>
+        : job?.status === 'ready' ? <Button size="small" onClick={retryDownload} disabled={busy}>Descargar de nuevo</Button> : undefined });
+    else if (preparing) notices.open({ ...options, message: 'Preparando Excel', description: progress,
+      actions: <Button size="small" onClick={cancel} disabled={busy}>Cancelar exportación</Button> });
+    else if (downloaded) notices.success({ ...options, duration: 5, message: 'Descarga iniciada',
+      description: `${job.total} conversaciones · ${job.flags} flags levantados`,
+      actions: <Button size="small" onClick={retryDownload} disabled={busy}>Descargar de nuevo</Button> });
+    else if (job?.status === 'cancelled') notices.info({ ...options, duration: 3, message: 'Exportación cancelada' });
+  }, [job, error, busy, downloaded, notices]);
+  return <div className="conversation-export">
+    {noticeHolder}
+    <Button type="text" size="small" icon={<DownloadOutlined />} onClick={start} loading={busy || preparing}
+      disabled={disabled || !total || busy || preparing}>Descargar Excel</Button>
+  </div>;
 }
