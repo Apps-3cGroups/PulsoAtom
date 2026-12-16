@@ -14,7 +14,7 @@ const ID = 'asistente_no_registro_faltante_agotado';
 const env = { GATEWAY_BASE_URL: 'https://gateway.example.invalid', GATEWAY_PORTAL_KEY: 'portal-pulso', AGENT_SHARED_TOKEN: 'test-only-synthetic-token' };
 const reportedAt = '2026-12-05T12:00:00.000Z', checkedAt = '2026-12-07T16:00:00.000Z';
 const sample = { recordId: '001', enteredAt: '2026-12-07T15:00:00Z', unit: 'TESTPA', branch: '003',
-  regionalProductCode: '004', product: 'Producto 5mg', reason: null, action: null, username: 'TEST.USER', userKey: '001' };
+  regionalProductCode: '004', product: 'Faptest 5mg', reason: null, action: null, username: 'TEST.USER', userKey: '001' };
 function connector(rows = [], truncated = false) {
   const calls = [];
   return { calls, fetchImpl: async (url, options) => {
@@ -27,7 +27,7 @@ function connector(rows = [], truncated = false) {
 test('la consulta regional llega al instante actual, incluyendo registros posteriores a 48 horas', async () => {
   const remote = connector([sample]);
   const result = await findAdvisorFapImmediate({ mapping: { faUsername: 'TEST.USER' },
-    input: { reportedAt, checkedAt, unit: 'TESTPA', productName: 'Producto 5 mg' }, env, fetchImpl: remote.fetchImpl });
+    input: { reportedAt, checkedAt, unit: 'TESTPA', productName: 'Faptest 5 mg' }, env, fetchImpl: remote.fetchImpl });
   assert.equal(result.complete, true); assert.equal(result.matches.length, 1);
   assert.equal(result.through, checkedAt);
   assert.match(remote.calls[0], /'TESTPA'/);
@@ -38,7 +38,7 @@ test('sin resultados es una consulta completa; truncamiento y fechas sin zona no
   for (const [rows, truncated, complete] of [[[], false, true], [[sample], true, false], [[{ ...sample, enteredAt: '2026-12-07 15:00:00' }], false, false]]) {
     const remote = connector(rows, truncated);
     const r = await findAdvisorFapImmediate({ mapping: { faUsername: 'TEST.USER' },
-      input: { reportedAt, checkedAt, unit: 'TESTPA', productName: 'Producto 5mg' }, env, fetchImpl: remote.fetchImpl });
+      input: { reportedAt, checkedAt, unit: 'TESTPA', productName: 'Faptest 5mg' }, env, fetchImpl: remote.fetchImpl });
     assert.equal(r.complete, complete);
   }
 });
@@ -125,8 +125,12 @@ test('sin vínculo activo, país configurado o consenso no se consulta ni se inv
   assert.equal(calls, 0);
   assert.ok(writes.every(row => row.status === 'pendiente'));
 });
+const genericNames = ['el medicamento', 'ESTE PRODUCTO', 'las tabletas de 20 mg', 'lo solicitado', '',
+  'el medicamento que solicita', 'EL MEDICAMENTO QUE SOLICITÓ', 'el medicamento que recomendaron',
+  'el producto que necesita el cliente', 'lo que pidió', 'la medicina de la receta',
+  'el de la foto', 'el medicamento solicitado por el cliente', 'enjuage bucal', 'probiioticos'];
 test('una descripción genérica queda pendiente sin consultar ni sostener un flag guardado', async () => {
-  for (const name of ['el medicamento', 'ESTE PRODUCTO', 'las tabletas de 20 mg', 'lo solicitado', '']) {
+  for (const name of genericNames) {
     assert.equal(hasIdentifiedFapProductName(name), false);
     const f = fixture(ID, 'SV'), rows = [];
     await verifyImmediateFap({ check: { ...f.row, productName: name, agreed: true }, country: 'SV',
@@ -139,9 +143,37 @@ test('una descripción genérica queda pendiente sin consultar ni sostener un fl
       scope: { unit: 'FE', productLookup: name },
       query: { complete: true, from: f.row.reportedAt, through: f.row.checkedAt, matchCount: 0 } });
     assert.equal(f.result().result.value, null);
+    assert.equal(f.result().effective, false);
+    assert.match(f.result().result.reason, /Falta identificar un único producto/);
   }
-  for (const name of ['Carvedi-Denk 6.25mg 30 Tabletas', 'Paracetamol', 'Crema Nivea', 'Tirzepatida 5 mg']) {
+  for (const name of ['Carvedi-Denk 6.25mg 30 Tabletas', 'Paracetamol', 'Crema Nivea', 'Tirzepatida 5 mg', 'B12']) {
     assert.equal(hasIdentifiedFapProductName(name), true);
+  }
+});
+test('el conector también rechaza descripciones genéricas antes de llamar al Gateway', async () => {
+  for (const name of genericNames.filter(Boolean)) {
+    await assert.rejects(findAdvisorFapImmediate({ mapping: { faUsername: 'TEST.USER' },
+      input: { reportedAt, checkedAt, unit: 'TESTPA', productName: name }, env,
+      fetchImpl: async () => assert.fail('No debe descubrir herramientas ni consultar OneLake.') }), { name: 'ZodError' });
+  }
+});
+test('la cola descarta una referencia genérica y conserva el nombre explícito del contexto cercano', () => {
+  for (const product of [null, 'Paracetamol']) {
+    const f = fixture(ID, 'SV'), job = f.state.jobs.find(j => j.id === f.pair.jobId);
+    f.c.messages[0].text = 'No tenemos el medicamento que solicita.';
+    if (product) f.c.messages.unshift({ id: '320', actor: 'cliente', text: `¿Tiene ${product}?`, timestamp: f.row.reportedAt });
+    f.pair.profiles.forEach((profile, i) => {
+      Object.assign(profile, { id: i ? 'gemma-local' : 'clef-local', provider: 'gateway', model: `local-${i}` });
+      const evaluation = i ? f.pair.second : f.pair.first;
+      Object.assign(evaluation, { profileId: profile.id, requestedProfileId: profile.id,
+        provider: profile.provider, model: profile.model, sourceHash: sourceFingerprint(f.c) });
+      evaluation.results.push({ variableId: 'productos_solicitados', status: 'evaluado',
+        value: ['el medicamento que solicita', ...(product ? [product] : [])] });
+    });
+    job.catalogVersions = structuredClone(f.pair.first.catalogVersions);
+    job.fapChecklistVersion = 2;
+    assert.equal(enqueueFapAfterEvaluation(f.state, job, f.c), true);
+    assert.equal(f.state.fapAutomaticChecks[0].productName, product);
   }
 });
 test('el cambio de origen antes de procesar invalida la comprobación en cola', async () => {

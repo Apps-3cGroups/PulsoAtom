@@ -2,7 +2,7 @@ import { sourceFingerprint } from './evaluation-context.js';
 import { fapIndicators, pendingFapResult } from './fap-indicators.js';
 import { visibleFapChecks } from './fap-shortage-pilot.js';
 import { immediateFapReason } from './fap-policy.js';
-import { hasIdentifiedFapProductName } from './services/fap-product-name.js';
+import { hasIdentifiedFapProductScope } from './services/fap-product-name.js';
 
 const hour = 3600000;
 const reasons = {
@@ -30,13 +30,14 @@ const pendingReason = row => reasons[row?.reason] || (row && row.status !== 'pen
 // A persisted decision must still refer to this source, author mapping, model
 // evidence and product scope. Do not turn missing or stale records into zeros.
 function proven(row, type, mappings, country) {
+  if (!hasIdentifiedFapProductScope(row.scope)) return false;
   const mapping = mappings.find(m => m.id === row.mappingId);
   if (!mapping?.active || mapping.country !== country || mapping.version !== row.mappingVersion
     || mapping.faUsername !== row.faUsername || String(mapping.atomAdvisorId) !== String(row.atomAdvisorId)) return false;
   const start = Date.parse(row.reportedAt), checked = Date.parse(row.checkedAt);
   if (row.policyVersion === 2) {
     if (row.country !== country || !Number.isFinite(start) || !Number.isFinite(checked) || checked < start
-      || !text(row.requestId) || !text(row.scope?.unit) || (!text(row.scope.regionalProductCode) && !hasIdentifiedFapProductName(row.scope.productLookup))
+      || !text(row.requestId) || !text(row.scope?.unit)
       || row.query?.complete !== true || Date.parse(row.query.from) !== start || Date.parse(row.query.through) !== checked
       || !Number.isInteger(row.query.matchCount) || (row.origin === 'automatic' && !row.agreed)) return false;
     if (row.status === 'registrado') {

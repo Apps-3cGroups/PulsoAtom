@@ -6,10 +6,14 @@ Cambio del 7 de diciembre de 2026: después de completar la evaluación operativ
 
 - **Registrado / 0**: coincidencia única y exacta, dentro del período consultado. Todos los mensajes detectados deben estar resueltos para descartar la omisión.
 - **Sin registro al consultar / 1**: ambos modelos coinciden en el faltante y mensaje, existe producto identificado y vínculo activo del autor, y la consulta trazable, completa y sin truncamiento no devuelve coincidencias. Es un resultado al corte de consulta sobre los datos disponibles en FA, no una certificación de cobertura de BI.
-- **Pendiente / null**: falta identidad, producto, configuración regional o consenso; una descripción genérica como «el medicamento» o «las tabletas de 20 mg» no identifica un producto; existe una coincidencia aproximada o ambigua; o falla la consulta o sus datos son incompletos.
+- **Pendiente / null**: falta identidad, producto, configuración regional o consenso; una descripción genérica como «el medicamento», «el medicamento que solicita» o «las tabletas de 20 mg» no identifica un producto; existe una coincidencia aproximada o ambigua; o falla la consulta o sus datos son incompletos.
 - **Sin faltante / 0**: ambos modelos descartaron ese tipo de faltante.
 
 Se conservan los dos indicadores del catálogo: `asistente_no_registro_faltante_agotado` y `asistente_no_registro_faltante_no_manejado`. El dato externo no se envía a los modelos para que adivinen el registro y no altera sus métricas de acuerdo.
+
+La extracción y el trabajador rechazan referencias genéricas antes de consultar OneLake. Si el contexto cercano contiene un único nombre explícito extraído de la conversación, se usa ese nombre; en caso contrario se conserva el motivo `nombre_del_faltante_sin_identificar`. La consulta manual y el conector aplican la misma validación. Un código regional válido permite verificar por código.
+
+Al leer decisiones históricas se vuelve a comprobar la identidad del producto: una decisión concluyente sustentada únicamente en una referencia genérica se presenta como pendiente en el checklist y la verificación de FA, y deja de sostener el flag de omisión en Resumen, filtros y Excel. El registro almacenado y su historial de consultas se conservan para auditoría. Esta corrección se aplica al desplegar la API, sin migración de datos; no convierte el caso en «registrado» ni elimina el flag de producto agotado/no manejado detectado en la conversación.
 
 ## Países e identidad
 

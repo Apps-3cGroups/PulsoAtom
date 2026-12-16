@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { AppError } from '../errors.js';
 import { discoverGatewayTools } from './gatewayDiscovery.js';
 import { GatewayApiClient } from './gatewayApiClient.js';
-import { fapProductNameScore, normalizeFapProductName } from './fap-product-name.js';
+import { fapProductNameScore, hasIdentifiedFapProductName } from './fap-product-name.js';
 
 const maxRows = 100;
 const columns = {
@@ -38,7 +38,8 @@ export const fapShortageWindow = z.object({
 }).strict();
 export const fapPilotShortageWindow = fapShortageWindow.partial({ branch: true });
 export const fapNameWindow = fapPilotShortageWindow.omit({ regionalProductCode: true }).extend({
-  productName: z.string().trim().min(3).max(160).refine(value => normalizeFapProductName(value).length >= 3),
+  productName: z.string().trim().min(3).max(160).refine(hasIdentifiedFapProductName,
+    'Identifica el producto por su nombre; una referencia genérica al medicamento no es suficiente.'),
 });
 export const fapImmediateInput = fapPilotShortageWindow.extend({
   checkedAt: z.string().datetime({ offset: true }),

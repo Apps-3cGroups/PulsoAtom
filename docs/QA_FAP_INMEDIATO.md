@@ -1,5 +1,18 @@
 # QA de verificación inmediata y regional
 
+## Corrección de referencias genéricas — 16 de diciembre de 2026
+
+La defensa inicial rechazaba «el medicamento», pero aceptaba «el medicamento que solicita» porque trataba el verbo como parte del nombre. Se amplió la validación compartida con referencias, verbos y categorías genéricas, y se aplica también en el conector y la API manual antes de acceder al Gateway. La extracción conserva un nombre explícito del contexto cercano cuando es único; si no lo hay, el caso queda pendiente.
+
+Las decisiones históricas se revalidan al leerlas: sin nombre identificado ni código regional válido no pueden sostener una omisión o un registro confirmado. El checklist, la verificación de FA, Resumen, filtros y Excel usan el resultado pendiente; los datos originales y las referencias de consulta permanecen intactos.
+
+Validación de esta corrección:
+
+- 88 pruebas aprobadas de FAP, rutas manuales, Excel y navegación. Incluyen el texto exacto, variaciones, recuperación del nombre del contexto, ausencia de llamadas al Gateway, decisiones históricas y exportación sin el flag inválido.
+- Inventario de solo lectura: 4 de las 33 decisiones concluyentes guardadas no cumplen la identidad del producto. Conversaciones 32609, 34461 y 36748: «el medicamento que solicita»; 38373: «probiioticos».
+- Comparación con datos reales de las conversaciones 32609, 34461, 36748 y 38373: la lógica anterior devuelve omisión/1; la corregida devuelve pendiente/null sin alterar la auditoría. Las conversaciones de control 38900 y 38304 conservan sus omisiones con producto identificado.
+- Esta validación ejecuta la lógica corregida localmente sobre datos leídos de producción. No representa un despliegue ni una nueva consulta real a OneLake; tampoco acredita todavía un caso real de «sí registrado».
+
 ## Resumen ejecutivo
 
 El código elimina la espera y admite todos los países con alcance confirmado y asesores vinculados. La referencia de negocio del 7 de diciembre confirma HN/FA, SV/FE, CR/CR, GT/FG, PA/FP, NI/FV, MX/FM y DO/FD. Se consultó OneLake desde Pulso con una sesión autenticada: Nicaragua devolvió siete registros en FV; El Salvador respondió sin registros para la muestra consultada. La versión regional se desplegó correctamente en la revisión 6d2cafbb2cb1360874b682365422a1a113d7ddb2 (GitHub Actions 47875539442). Se verificó el flag en la conversación regional 29960 y se reanudó la automatización. La validación detectó una descripción genérica en 30049: se corrigió a pendiente con respaldo de la decisión y se añadió una defensa en extracción, consulta y checklist.

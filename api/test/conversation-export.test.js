@@ -15,6 +15,7 @@ import { writeConversationWorkbook, excelText, flagExportStatus } from '../src/c
 import { ConversationExportJobs } from '../src/conversation-export-jobs.js';
 import { navigationSummaryProjection, decodeNavigationSummary } from '../src/navigation-projection.js';
 import { jsonRemoveProjection } from './fixtures/navigation-projection.js';
+import { fixture as fapFixture } from './fixtures/fap-state.js';
 
 const config = { demo: true, basePath: '/customPulso', origin: 'https://portal.example.test', sessionHours: 8, secureCookie: false, timezone: 'America/Tegucigalpa' };
 const prefix = '/customPulso/api';
@@ -54,6 +55,16 @@ async function generated(state, input = {}, options = {}) {
 const ids = book => [...new Set(Array.from({ length: book.worksheets[0].rowCount - 1 }, (_, i) => book.worksheets[0].getCell(i + 2, 1).value))];
 const value = (sheet, row, title) => sheet.getCell(row, sheet.getRow(1).values.indexOf(title)).value;
 const selectedFlags = (state, input = {}, search = false) => filteredConversations(state, listQuerySchema.parse(input), search).filter(c => c.p1 + c.p2 + c.positive > 0);
+
+test('Excel excludes a saved FAP omission based on a generic product and preserves the actual shortage flag', async () => {
+  const { state, row } = fapFixture();
+  Object.assign(row, { policyVersion: 2, country: 'HN', origin: 'automatic', agreed: true,
+    scope: { unit: 'FA', productLookup: 'el medicamento que solicita' },
+    query: { complete: true, from: row.reportedAt, through: row.checkedAt, matchCount: 0 } });
+  const { book, result } = await generated(state);
+  assert.equal(result.flags, 1);
+  assert.equal(value(book.worksheets[0], 2, 'Código flag'), 'faltante_agotado');
+});
 
 test('one flat sheet exports only raised flags from filtered conversations in list order', async () => {
   const { state } = fixture(), query = { country: 'HN', dateBasis: 'activity', page: 3, pageSize: 1 };
