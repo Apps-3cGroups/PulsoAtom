@@ -524,6 +524,7 @@ export async function processTask(store, registry, job, task, conversation, cata
   if (queuedChecks?.fap) store.wakeAutomaticFap?.();
   if (queuedChecks?.price) store.wakeAutomaticPrices?.();
   if (queuedChecks?.substitution) store.wakeAutomaticSubstitutions?.();
+  if (queuedChecks && job.purpose === 'operational') store.customerSync?.enqueue(source.id);
 }
 export async function resumeEvaluationBatch(store, evaluator, jobId, { conversationIds, unfinishedOnly = false } = {}) {
   const storedState = await store.read();
