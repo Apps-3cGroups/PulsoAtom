@@ -5,6 +5,8 @@ import { AtomHistoryStore, DemoStore, MysqlStore, UnconfiguredStore } from './sr
 import { AtomReader } from './src/atom.js';
 import { createApp } from './src/app.js';
 import { registryFromEnv } from './src/model-registry.js';
+import { CustomerData, customerKey } from './src/customer-data.js';
+import { startCustomerSync } from './src/customer-sync.js';
 import { startDailyScheduler } from './src/daily-scheduler.js';
 import { Somos3cIdentity, Somos3cPersonIdentity } from './src/identity.js';
 import { migrateCatalogV5 } from './src/catalog-v5.js';
@@ -29,6 +31,14 @@ if (store.supportsAutomaticFap) store.automaticFapWorker = startFapAutomaticWork
 if (store.supportsAutomaticPrices) store.automaticPriceWorker = startPriceWorker(store, { hoursLookup: input => businessHours.lookup(input) });
 if (store.supportsAutomaticSubstitutions) store.automaticSubstitutionWorker = startSubstitutionWorker(store);
 if (store.supportsAutomaticProductConfusion) store.automaticProductConfusionWorker = startProductConfusionWorker(store);
+if (!config.demo && atomOptions && options) {
+  try {
+    store.customerData = new CustomerData(store.base.pool, customerKey());
+    store.customerSync = startCustomerSync(store.reader, store.customerData);
+  } catch {
+    console.error('Captura de clientes inactiva. Revisa la clave de cifrado.');
+  }
+}
 const evaluator = registryFromEnv({ demo: config.demo });
 const identity = identityOptions ? identityOptions.mode === 'person-email' ? new Somos3cPersonIdentity(identityOptions) : new Somos3cIdentity(identityOptions) : null;
 const app = createApp(store, config, evaluator, identity, {}, { businessHours });
@@ -42,5 +52,5 @@ const server = app.listen(config.port, config.host, () => {
 });
 for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
   stopScheduler();
-  server.close(async () => { await app.locals.conversationExports.close(); await store.close(); await Promise.all([identity?.close(), businessHours?.close()]); process.exit(0); });
+  server.close(async () => { await app.locals.conversationExports.close(); await store.customerSync?.stop(); await store.close(); await Promise.all([identity?.close(), businessHours?.close()]); process.exit(0); });
 });

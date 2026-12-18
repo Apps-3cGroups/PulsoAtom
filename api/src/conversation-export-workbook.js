@@ -21,6 +21,7 @@ const conversationColumns = columns([
   ['Estado de conversación', 24], ['Estado de evaluación', 26], ['Ambos modelos completos', 26], ['Fuente modificada', 22],
   ['ID evaluación', 40], dateColumn('Evaluación UTC'), ['Enlace a Pulso', 32], dateColumn('Exportado UTC'),
 ]);
+const customerColumns = columns([['Número de identidad', 25, '@'], ['Celular', 22, '@'], ['Correo electrónico', 40, '@']]);
 const flagColumns = columns([
   ['Código flag', 44], ['Flag', 44], ['Familia', 28], ['Versión flag', 14], ['ID tipo de flag', 23], ['Tipo de flag', 24], ['Clasificación', 20], ['Método', 18],
   ['Estado del flag', 29], ['Valor automático guardado', 27], ['Flag vigente', 16], ['Origen', 18], ['Motivo automático', 80], ['Evidencia guardada', 100], ['IDs de mensajes', 35],
@@ -59,7 +60,7 @@ export async function writeConversationWorkbook({ stream, conversations, metadat
   const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({ stream, useStyles: true, useSharedStrings: false, zip: { zlib: { level: 1 } } });
   workbook.creator = 'Pulso'; workbook.created = new Date(metadata.generatedAt);
   const sheet = workbook.addWorksheet('Conversaciones', { views: [{ state: 'frozen', ySplit: 1 }] });
-  sheet.columns = [...conversationColumns, ...flagColumns];
+  sheet.columns = [...conversationColumns, ...(metadata.includeCustomer ? customerColumns : []), ...flagColumns];
   sheet.getRow(1).height = 32;
   sheet.getRow(1).eachCell(cell => { cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF157B66' } }; cell.alignment = { wrapText: true, vertical: 'middle' }; });
@@ -83,6 +84,8 @@ export async function writeConversationWorkbook({ stream, conversations, metadat
         asDate(c.displayDate), c.dateBasis === 'started' ? 'Inicio' : 'Actividad / selección', timezone, localDate(c.startedAt, timezone), localDate(c.activityAt, timezone), asDate(c.startedAt), asDate(c.activityAt),
         c.sourceState || (c.completed ? 'Cerrada' : 'Abierta'), labels[c.evaluationStatus] || (c.evaluated ? 'Evaluada' : 'Pendiente'), yes(c.bothModelsComplete), yes(c.sourceChanged),
         c.evaluation?.id || '', asDate(c.evaluation?.createdAt), link, asDate(metadata.generatedAt)];
+      if (metadata.includeCustomer) conversationValues.push(c.customerData?.identity?.value ?? null,
+        c.customerData?.mobile?.value ?? null, c.customerData?.email?.value ?? null);
       for (const v of marks) {
         const reviewedEvidence = v.review?.evidence;
         const evidence = [...(v.result.evidence || []), ...(Array.isArray(reviewedEvidence) ? reviewedEvidence : reviewedEvidence ? [reviewedEvidence] : [])];

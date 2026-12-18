@@ -274,3 +274,39 @@ test('jobs serialize generation, protect temporary files and support cancellatio
     currentTime += 31 * 60 * 1000; assert.throws(() => jobs.status(second.id, other), { code: 'EXPORT_NOT_FOUND' }); await jobs.cleanup(); assert.deepEqual(await readdir(directory), []);
   } finally { release(); await jobs.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test('solo administración puede consultar y exportar contactos, sin aumentar las filas', async () => {
+  const { store, state } = fixture();
+  const rows = selectedFlags(state);
+  const id = rows[0].id;
+  const contact = { identity: { value: '0101199012345', messageId: '5' }, mobile: { value: '+50498887654' }, email: { value: 'ana@example.org' } };
+  store.customerData = { read: async conversations => new Map(conversations.filter(c => c.id === id).map(c => [id, contact])) };
+  const app = createApp(store, config);
+  try {
+    for (const role of ['admin','supervisor']) {
+      const agent = request.agent(app);
+      await agent.post(prefix + '/auth/demo').send({ role }).expect(200);
+      const result = await agent.get(prefix + '/conversations/' + id).expect(200);
+      assert.deepEqual(result.body.conversation.customerData, role === 'admin' ? {status: 'processed', ...contact} : undefined);
+      const list = await agent.get(prefix + '/conversations').expect(200);
+      assert.equal(list.body.items.some(c => c.customerData),false);
+      const created = await agent.post(prefix + '/conversations/exports').send({ query: {} }).expect(202);
+      const job = await waitForJob(agent, created.body.export.id);
+      assert.equal(job.status, 'ready');
+      const response = await agent.get(prefix + '/conversations/exports/' + job.id + '/file').buffer(true).parse((res, cb) => {
+        const data = []; res.on('data', d => data.push(d)); res.on('end', () => cb(null, Buffer.concat(data)));
+      }).expect(200);
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.load(response.body);
+      const sheet = book.worksheets[0];
+      assert.deepEqual(ids(book), rows.map(c => c.id));
+      assert.equal(sheet.getRow(1).values.includes('Número de identidad'), role === 'admin');
+      if (role === 'admin') for (let n=2; n<=sheet.rowCount; n++) {
+        const match = value(sheet, n, 'ID conversación') === id;
+        assert.equal(value(sheet, n, 'Número de identidad'), match ? contact.identity.value : null);
+        assert.equal(value(sheet, n, 'Celular'), match ? contact.mobile.value : null);
+        assert.equal(value(sheet, n, 'Correo electrónico'), match ? contact.email.value : null);
+      }
+    }
+  } finally { await app.locals.conversationExports.close(); }
+});

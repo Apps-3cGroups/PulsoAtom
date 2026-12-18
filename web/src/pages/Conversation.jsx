@@ -91,6 +91,7 @@ export default function Conversation() {
       <Button icon={<ReadOutlined />} onClick={() => setInspector('models')}>Modelos</Button>
       <Button icon={<HistoryOutlined />} onClick={() => setInspector('history')}>Revisiones ({c.reviews.length})</Button>
     </div>} />
+    {user?.role === 'admin' && c.customerData && <CustomerDetails data={c.customerData} onShowMessage={showMessage} />}
     {!!c.topics.length && <div className="conversation-meta"><div className="topic-tags">{c.topics.map(topic => <Tag className="neutral-tag" key={topic}>{topic}</Tag>)}</div></div>}
     {selection?.timeCorrectionCount > 0 && <Alert className="detail-alert" showIcon type="info" message="Resultados originales de la selección" description={reviewSelectionSourceNote(selection)} />}
     {!c.evaluated && <Alert className="detail-alert" showIcon type="info" message="Esta conversación todavía no está evaluada" description="Puedes leer todos los mensajes. Los flags aparecerán cuando se complete su evaluación." />}
@@ -122,4 +123,15 @@ function ConversationDescriptors({ conversation }) {
   const descriptors = conversation.variables.filter(v => v.type === 'Descriptor' && v.result.status === 'evaluado');
   if (!descriptors.length) return null;
   return <section className="conversation-descriptors" aria-label="Contexto de la conversación">{descriptors.map(v => <div key={v.id}><b>{v.name}</b><span>{Array.isArray(v.result.value) ? v.result.value.join(' · ') || 'Sin elementos' : String(v.result.value ?? 'No disponible')}</span><Tooltip title={v.result.reason}><span className="muted small">Contexto</span></Tooltip></div>)}</section>;
+}
+
+function CustomerDetails({ data, onShowMessage }) {
+  return <section className="customer-details" aria-label="Datos del cliente">
+    {data.status !== 'processed' ? <span className="muted">{data.status === 'pending' ? 'Datos del cliente pendientes de revisión automática' : 'Datos del cliente temporalmente no disponibles'}</span> :
+      [['identity', 'Identidad'], ['mobile', 'Celular'], ['email', 'Correo']].map(([key, label]) =>
+        <div key={key}><span className="muted">{label}</span>
+          {data[key] ? <button type="button" title="Ver mensaje de origen" onClick={() => onShowMessage(data[key].messageId)}>
+            {data[key].value}</button> : <span>Sin identificar</span>}
+        </div>)}
+  </section>;
 }

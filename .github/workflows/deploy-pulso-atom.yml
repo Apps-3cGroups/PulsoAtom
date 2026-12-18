@@ -67,6 +67,7 @@ jobs:
 
       - name: Deploy through SSH
         env:
+          PULSO_CUSTOMER_DATA_KEY: ${{ secrets.PULSO_CUSTOMER_DATA_KEY }}
           TD_APPS_SSH_KEY: ${{ secrets.TD_APPS_SSH_KEY }}
           GH_DEPLOY_TOKEN: ${{ secrets.GH_DEPLOY_TOKEN }}
         run: |
@@ -93,6 +94,10 @@ jobs:
                 $env:AUTOMATION_EXPECTED_VERSION -notmatch '^[1-9]\d*$') { throw 'Invalid automation schedule inputs.' }
           } elseif (-not [string]::IsNullOrWhiteSpace($env:AUTOMATION_CANCEL_BEFORE) -or -not [string]::IsNullOrWhiteSpace($env:AUTOMATION_EXPECTED_VERSION)) {
             throw 'All three automation inputs are required together.'
+          }
+
+          if ($env:PULSO_CUSTOMER_DATA_KEY -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'Invalid customer data key.'
           }
 
           function Invoke-Checked {
@@ -180,6 +185,11 @@ jobs:
             exit 1
           }
 
+          # Read exactly one key over SSH stdin, never through command arguments.
+          IFS= read -r customer_key || fail "Missing customer data key."
+          customer_key="${customer_key%$'\r'}"
+          [[ "$customer_key" =~ ^[a-f0-9]{64}$ ]] || fail "Invalid customer data key."
+
           echo "Deploy target: $(hostname)"
           echo "Deploy user: $(id -un)"
           echo "Repository: $REPO"
@@ -215,6 +225,11 @@ jobs:
           export GH_TOKEN_FILE="$TOKEN_FILE"
           export GIT_TERMINAL_PROMPT=0
 
+          key_path="$API/.data/customer-data.key"
+          if [ -f "$key_path" ]; then
+            [ "$(cat "$key_path")" = "$customer_key" ] || fail "Customer key mismatch. Refusing to overwrite."
+          fi
+
           echo "Fetching the exact requested main revision before changing the checkout"
           [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]] || fail "Invalid target revision."
           PREVIOUS_HEAD="$(git rev-parse HEAD)"
@@ -231,6 +246,12 @@ jobs:
           echo "Fast-forwarding target main revision"
           git merge --ff-only "$TARGET_SHA"
           [ "$(git rev-parse HEAD)" = "$TARGET_SHA" ] || fail "Deployed revision changed."
+
+          if [ ! -f "$key_path" ]; then
+            mkdir -p -m 700 "$API/.data"
+            (umask 077; set -C; printf '%s' "$customer_key" > "$key_path")
+          fi
+          unset customer_key
 
           if [ "$API_DEPLOY_REQUIRED" = true ]; then
             if [ "$PREVIOUS_HEAD" != "$(git rev-parse HEAD)" ] && [ -d "$API/node_modules" ] && git diff --quiet "$PREVIOUS_HEAD" HEAD -- api/package.json api/package-lock.json; then
@@ -350,7 +371,8 @@ jobs:
           "@
             $remoteCommand = $remoteCommand -replace "`r`n", "`n" -replace "`r", "`n"
 
-            Invoke-Checked -FilePath 'ssh' -Arguments ($sshOptions + @($sshTarget, $remoteCommand))
+            $env:PULSO_CUSTOMER_DATA_KEY | & ssh @sshOptions $sshTarget $remoteCommand
+            if ($LASTEXITCODE -ne 0) { throw "SSH deployment failed with exit code $LASTEXITCODE" }
           }
           finally {
             try {

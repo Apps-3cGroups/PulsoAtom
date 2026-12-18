@@ -17,7 +17,7 @@ export function mountConversationExports(app, prefix, { store, config, readIniti
     const input = z.object({ query: z.record(z.unknown()), search: z.boolean().default(false) }).strict().parse(req.body);
     const { page, pageSize, ...query } = listQuerySchema.parse(input.query);
     if (query.modelProfileId && req.user.role !== 'admin') throw new AppError(403, 'La consulta por modelo está disponible solo en administración.', 'FORBIDDEN');
-    res.status(202).json({ export: await jobs.create(req.user, { query, search: input.search }) });
+    res.status(202).json({ export: await jobs.create(req.user, { query, search: input.search, includeCustomer: req.user.role === 'admin' && !!store.customerData }) });
   });
   app.get(`${route}/:id`, (req, res) => res.json({ export: jobs.status(req.params.id, req.user) }));
   app.delete(`${route}/:id`, async (req, res) => res.json({ export: await jobs.cancel(req.params.id, req.user) }));

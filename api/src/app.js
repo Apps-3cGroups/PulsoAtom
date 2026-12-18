@@ -377,6 +377,15 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
       detail.fapShortagePilot = presentFapPilot(checks.filter(row => row.documentId === conversation.sourceDocumentId), state.catalog);
     }
     // Read-only daily figures are separate from the original saved evaluation.
+    if (req.user.role === 'admin' && store.customerData) {
+      try {
+        const customer = (await store.customerData.read([conversation])).get(conversation.id);
+        detail.customerData = customer ? { status: 'processed', ...customer } : { status: 'pending' };
+      } catch {
+        detail.customerData = { status: 'unavailable' };
+        console.error('No se pudieron consultar los datos del cliente.');
+      }
+    }
     detail.dailyMetrics = conversationDailyMetrics(conversation, { timezone: config.timezone });
     await sendNavigationJson(req, res, { conversation: detail, reviewSelection: query.reviewSelection ? publicReviewSelection(state) : null });
   });

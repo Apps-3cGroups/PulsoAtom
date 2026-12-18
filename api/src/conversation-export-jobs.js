@@ -49,6 +49,7 @@ export class ConversationExportJobs {
   get(id, user) {
     const job = this.jobs.get(id);
     if (!job || job.userId !== user.id || this.now() >= job.expiresAt) throw expired();
+    if (job.input.includeCustomer && user.role !== 'admin') throw expired();
     if (job.input.query.modelProfileId && user.role !== 'admin') throw new AppError(403, 'La consulta por modelo está disponible solo en administración.', 'FORBIDDEN');
     return job;
   }
