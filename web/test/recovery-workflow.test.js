@@ -89,3 +89,22 @@ if (command === 'rev-parse HEAD') {
     }
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test('customer key transfer accepts only the exact ASCII key without console conversion', async () => {
+  const workflow = await readFile(workflowPath, 'utf8');
+  const validation = workflow.match(/ {10}# SCP transfers the exact[\s\S]*?fail "Invalid customer data key\."/);
+  assert.ok(validation);
+  assert.match(workflow, /WriteAllText\(\$customerKeyPath, \$env:PULSO_CUSTOMER_DATA_KEY, \[System.Text.Encoding\]::ASCII\)/);
+  assert.doesNotMatch(workflow, /\$env:PULSO_CUSTOMER_DATA_KEY\s*\|/);
+  const directory = await mkdtemp(path.join(tmpdir(), 'pulso-key-check-'));
+  const key = 'ab12'.repeat(16);
+  try {
+    const filename = path.join(directory, 'test.key');
+    for (const input of [key, key + '\r\n', '\uFEFF' + key, key.slice(1), 'z'.repeat(64), '']) {
+      await writeFile(filename, input, { mode: 0o600 });
+      const result = spawnSync('bash', ['-c', 'set -eu\nfail() { exit 1; }\n' + validation[0] + '\n[ "$customer_key" = "$3" ]', 'test', 'unused', filename, key]);
+      assert.equal(result.status === 0, input === key);
+      assert.equal(result.stdout.length, 0);
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

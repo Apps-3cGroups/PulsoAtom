@@ -125,8 +125,10 @@ jobs:
 
           $keyPath = Join-Path $workDir 'td-apps.pem'
           $tokenPath = Join-Path $workDir 'github-token.txt'
+          $customerKeyPath = Join-Path $workDir 'customer.key'
           $scriptPath = Join-Path $workDir 'deploy-pulso-atom.sh'
           $knownHostsPath = Join-Path $workDir 'known_hosts'
+          $remotePrivate = $null
           $remoteToken = $null
           $remoteScriptPath = $null
           $sshTarget = $null
@@ -144,6 +146,10 @@ jobs:
 
             [System.IO.File]::WriteAllText($keyPath, $key, [System.Text.Encoding]::ASCII)
             Protect-PrivateFile -Path $keyPath
+
+            [System.IO.File]::WriteAllText($customerKeyPath, $env:PULSO_CUSTOMER_DATA_KEY, [System.Text.Encoding]::ASCII)
+            Protect-PrivateFile -Path $customerKeyPath
+            $env:PULSO_CUSTOMER_DATA_KEY = $null
 
             $token = $env:GH_DEPLOY_TOKEN.Trim()
             [System.IO.File]::WriteAllText($tokenPath, $token, [System.Text.Encoding]::ASCII)
@@ -185,9 +191,9 @@ jobs:
             exit 1
           }
 
-          # Read exactly one key over SSH stdin, never through command arguments.
-          IFS= read -r customer_key || fail "Missing customer data key."
-          customer_key="${customer_key%$'\r'}"
+          # SCP transfers the exact 64 ASCII bytes independently of console encoding.
+          [ -f "$2" ] && [ "$(wc -c < "$2")" -eq 64 ] || fail "Invalid customer key file."
+          customer_key="$(cat "$2")"
           [[ "$customer_key" =~ ^[a-f0-9]{64}$ ]] || fail "Invalid customer data key."
 
           echo "Deploy target: $(hostname)"
@@ -353,32 +359,44 @@ jobs:
               '-o', "UserKnownHostsFile=$knownHostsPath"
             )
 
+            $privateDir = & ssh @sshOptions $sshTarget 'umask 077; mktemp -d /tmp/pulso-client.XXXXXXXXXXXX'
+            if ($LASTEXITCODE -ne 0 -or $privateDir -isnot [string] -or $privateDir -cnotmatch '^/tmp/pulso-client[.][a-zA-Z0-9]{12}$') {
+              throw 'Could not prepare private key transfer.'
+            }
+            $remotePrivate = $privateDir
+            $remoteCustomer = "$remotePrivate/customer.key"
+            Invoke-Checked -FilePath 'scp' -Arguments ($scpOptions + @($customerKeyPath, "${sshTarget}:$remoteCustomer"))
             Invoke-Checked -FilePath 'scp' -Arguments ($scpOptions + @($tokenPath, "${sshTarget}:$remoteToken"))
             Invoke-Checked -FilePath 'scp' -Arguments ($scpOptions + @($scriptPath, "${sshTarget}:$remoteScriptPath"))
 
             $remoteCommand = @"
           set -u
           cleanup_remote() {
-            sudo -n rm -f -- '$remoteToken' '$remoteScriptPath' || true
+            sudo -n rm -f -- '$remoteToken' '$remoteScriptPath' '$remoteCustomer' || true
+            sudo -n rmdir -- '$remotePrivate' || true
           }
           trap cleanup_remote EXIT
           sudo -n chown td:td '$remoteToken' '$remoteScriptPath' || exit 1
-          sudo -n chmod 600 '$remoteToken' || exit 1
+          sudo -n chmod 600 '$remoteToken' '$remoteCustomer' || exit 1
+          sudo -n chown td:td '$remoteCustomer' '$remotePrivate' || exit 1
           sudo -n chmod 700 '$remoteScriptPath' || exit 1
-          sudo -n -u td -H bash '$remoteScriptPath' '$remoteToken'
+          sudo -n -u td -H bash '$remoteScriptPath' '$remoteToken' '$remoteCustomer'
           status=`$?
           exit `$status
           "@
             $remoteCommand = $remoteCommand -replace "`r`n", "`n" -replace "`r", "`n"
 
-            $env:PULSO_CUSTOMER_DATA_KEY | & ssh @sshOptions $sshTarget $remoteCommand
-            if ($LASTEXITCODE -ne 0) { throw "SSH deployment failed with exit code $LASTEXITCODE" }
+            Invoke-Checked -FilePath 'ssh' -Arguments ($sshOptions + @($sshTarget, $remoteCommand))
           }
           finally {
             try {
               if ($sshTarget -and $remoteToken -and $remoteScriptPath -and $sshOptions.Count -gt 0 -and (Test-Path -LiteralPath $keyPath)) {
                 try {
-                  & ssh @sshOptions $sshTarget "sudo -n rm -f -- '$remoteToken' '$remoteScriptPath'"
+                  $cleanupCommand = "sudo -n rm -f -- '$remoteToken' '$remoteScriptPath'"
+                  if ($remotePrivate) {
+                    $cleanupCommand += " '$remotePrivate/customer.key' && (test ! -d '$remotePrivate' || sudo -n rmdir -- '$remotePrivate')"
+                  }
+                  & ssh @sshOptions $sshTarget $cleanupCommand
                   if ($LASTEXITCODE -ne 0) {
                     Write-Warning "Remote temporary credential cleanup is pending on $sshTarget."
                   }
@@ -392,7 +410,7 @@ jobs:
             finally {
               try {
                 $cleanupIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-                foreach ($credentialPath in @($tokenPath, $keyPath)) {
+                foreach ($credentialPath in @($tokenPath, $customerKeyPath, $keyPath)) {
                   if (Test-Path -LiteralPath $credentialPath) {
                     Invoke-Checked -FilePath 'icacls' -Arguments @($credentialPath, '/inheritance:r')
                     Invoke-Checked -FilePath 'icacls' -Arguments @($credentialPath, '/grant:r', "${cleanupIdentity}:F")
