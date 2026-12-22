@@ -150,8 +150,12 @@ export class GatewayEvaluator {
     if (responseField === 'reasoning_content') {
       for (const variable of variables) {
         const item = raw.results[variable.id];
-        if (!item || typeof item !== 'object' || Array.isArray(item)
-          || !Object.keys(item).some(key => !['status', 'value', 'reason', 'evidence_message_ids'].includes(key))) continue;
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+        // Use the same per-indicator contract sent to Clef. Product pairs are
+        // declared only for product confusion and validated by validateEvaluation.
+        const branches = schema.properties.results.properties[variable.id].anyOf;
+        const keys = Object.keys(item);
+        if (branches.some(branch => keys.every(key => Object.hasOwn(branch.properties, key)))) continue;
         // Reject this item without discarding valid answers for other variables.
         // Only the controlled rule enters retry feedback, never unexpected data.
         validated.results = validated.results.filter(result => result.variableId !== variable.id);

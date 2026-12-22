@@ -137,7 +137,7 @@
 }
 @media (prefers-reduced-motion: reduce) { .message-flag-card { transition: none; } }
 
-.customer-details { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 0 0 12px; font-size: 13px; }
+.customer-details { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 0 0 12px; font-size: calc(13px * var(--font-scale, 1)); }
 .customer-details > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; max-width: 100%; }
 .customer-details button { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; text-align: left; }
 .customer-details button:hover { text-decoration-style: solid; }

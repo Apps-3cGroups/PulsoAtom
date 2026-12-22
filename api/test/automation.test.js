@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { AtomHistoryStore } from '../src/store.js';
+import { BUSINESS_HOURS_POLICY_VERSION } from '../src/business-hours-policy.js';
 import { createState } from '../src/data/seed.js';
 import { ModelRegistry } from '../src/model-registry.js';
 import { AppError } from '../src/errors.js';
@@ -13,7 +15,7 @@ import { automationMonitor } from '../src/automation-routes.js';
 
 const modelIds = ['clef-local', 'gemma-local'];
 const gate = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
-function fixture(handler) {
+function fixture(handler, provider = 'demo') {
   let state = createState(false);
   state.catalog = state.catalog.filter(v => v.active && v.type === 'Flag' && v.method === 'IA').slice(0, 2);
   state.catalogVersions = state.catalogVersions.filter(v => state.catalog.some(c => c.id === v.itemId));
@@ -32,7 +34,7 @@ function fixture(handler) {
       if (response) return response;
       return { model: registry.profiles.find(p => p.id === id).model, results: variables.map(v => ({ variableId: v.id, type: v.type, method: v.method, status: 'evaluado', value: 1, reason: 'Evidencia sintética.', evidence: [{ messageId: conversation.messages[0].id, quote: conversation.messages[0].text }] })) };
     } });
-  const registry = new ModelRegistry(modelIds.map(id => ({ id, label: id, model: id, provider: 'demo', enabled: true, evaluator: evaluator(id) })));
+  const registry = new ModelRegistry(modelIds.map(id => ({ id, label: id, model: id, provider, enabled: true, evaluator: evaluator(id) })));
   state.settings.automation = { ...automationConfiguration(state.settings, countries, registry), enabled: true, time: '00:00', executionOrder: 'parallel',
     countries: countries.map(c => ({ ...c, enabled: c.code !== 'CR', paused: false, dailyLimit: c.code === 'HN' ? 2 : 1 })) };
   state.settings.dailyEnabled = true;
@@ -514,3 +516,68 @@ test('empty availability avoids empty jobs and deduplicates distinct no-load and
   assert.equal(s.settings.automationRuntime.alerts.filter(a => a.type === 'no_eligible').length, 1);
   assert.equal(s.settings.automationRuntime.alerts.filter(a => a.type === 'missing_load').length, 1);
 });
+
+for (const exhausted of [false, true]) {
+  test(`automatic retry dispatches checks with the saved Gemma answer (${exhausted ? 'explicit resume' : 'scheduled'})`, async () => {
+    const product = 'asistente_confundio_producto';
+    let first = true;
+    const f = fixture(call => {
+      const missing = first && call.id === 'clef-local';
+      if (missing) first = false;
+      const validationErrors = missing ? [{ variableId: product, rules: ['unexpected_fields'] }] : [];
+      return { model: call.id, validationErrors, results: call.variableIds.filter(id => !missing || id !== product).map(variableId =>
+        variableId === product
+          ? { variableId, type: 'Flag', method: 'IA + código', status: 'no_evaluado', value: null, evidence: [] }
+          : { variableId, type: 'Flag', method: 'IA', status: 'evaluado', value: 1, evidence: [{ messageId: 'answer', quote: 'Está agotado.' }] }) };
+    }, 'gateway');
+    await f.store.transaction(s => {
+      const seed = createState(false);
+      if (exhausted) s.settings.automation.retries = 0;
+      const ids = [product, 'asistente_dio_info_incorrecta', 'sustituto_aplicable', 'faltante_agotado', 'asistente_no_registro_faltante_agotado'];
+      s.catalog = seed.catalog.filter(v => ids.includes(v.id)).map(v => ({ ...v, active: true }));
+      s.catalogVersions = seed.catalogVersions.filter(v => ids.includes(v.itemId)).map(v => ({ ...v, active: true }));
+      for (const c of s.conversations) {
+        c.sourceDocumentId = '123';
+        c.messages.push({ id: 'answer', actor: 'humano', text: 'Está agotado.', timestamp: c.lastActivityAt });
+      }
+      s.settings.automation.countries.forEach(c => { c.enabled = c.code === 'HN'; c.dailyLimit = 1; });
+    });
+    const wakes = [], sync = [];
+    const atom = new AtomHistoryStore({
+      evaluationWorker: () => ({ read: f.store.read, transaction: f.store.transaction }),
+      fapShortagePilot: {}, priceVerifications: {}, substitutionVerifications: {}, productConfusionVerifications: {},
+    }, { read: options => f.store.readWithConversations(options) });
+    for (const kind of ['Fap', 'Price', 'Substitution', 'ProductConfusion']) {
+      atom[`automatic${kind}Worker`] = { wake: () => wakes.push(kind) };
+    }
+    atom.customerSync = { enqueue: id => sync.push(id) };
+    f.store.evaluationWorker = id => atom.evaluationWorker(id);
+    await f.tick();
+    const before = await f.store.read();
+    assert.equal(before.tasks.find(t => t.profile.id === 'clef-local').status, exhausted ? 'partial' : 'retry_wait');
+    const gemma = before.evaluations.find(e => e.profileId === 'gemma-local');
+    assert.ok(gemma);
+    assert.deepEqual(wakes, []);
+    sync.length = 0;
+    if (exhausted) {
+      assert.equal(before.jobs[0].status, 'partial');
+      await resumeEvaluationBatch(f.store, f.registry, before.jobs[0].id);
+    }
+    await f.tick(31000);
+    const after = await f.store.read();
+    assert.equal(after.jobs[0].status, 'completed');
+    assert.deepEqual(f.calls.at(-1).variableIds, [product]);
+    assert.equal(f.calls.length, 3);
+    assert.equal(after.dailyAssignments.length, 1);
+    assert.ok(after.evaluations.some(e => e.id === before.evaluations.find(row => row.partial).id && e.partial));
+    assert.deepEqual(after.evaluations.filter(e => e.profileId === 'gemma-local'), [gemma]);
+    assert.deepEqual(wakes.sort(), ['Fap', 'Price', 'ProductConfusion', 'Substitution']);
+    assert.deepEqual(sync, [gemma.conversationId]);
+    assert.equal(after.priceAutomaticChecks[0].businessHoursPolicyVersion, BUSINESS_HOURS_POLICY_VERSION);
+    for (const key of ['price', 'productConfusion', 'substitution', 'fap']) {
+      const checks = after[`${key}AutomaticChecks`];
+      assert.equal(checks.length, 1);
+      assert.deepEqual(checks[0].evaluationIds.slice().sort(), after.tasks.map(t => t.evaluationId).sort());
+    }
+  });
+}

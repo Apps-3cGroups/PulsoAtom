@@ -1,3 +1,4 @@
+import { evaluationHooks } from './evaluation-hooks.js';
 import { ProductConfusionVerificationStore } from './product-confusion-verification-store.js';
 import { isProductConfusionIndicator } from './product-confusion-policy.js';
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
@@ -539,14 +540,7 @@ export class AtomHistoryStore {
     const worker = this.base.evaluationWorker(jobId);
     return {
       ...worker,
-      supportsAutomaticFap: this.supportsAutomaticFap,
-      supportsAutomaticPrices: this.supportsAutomaticPrices,
-      wakeAutomaticPrices: () => this.wakeAutomaticPrices(),
-      supportsAutomaticSubstitutions: this.supportsAutomaticSubstitutions,
-      wakeAutomaticSubstitutions: () => this.wakeAutomaticSubstitutions(),
-      supportsAutomaticProductConfusion: this.supportsAutomaticProductConfusion,
-      wakeAutomaticProductConfusion: () => this.wakeAutomaticProductConfusion(),
-      wakeAutomaticFap: () => this.wakeAutomaticFap(),
+      ...evaluationHooks(this),
       readWithConversations: async ({ fresh = false, conversationIds } = {}) => {
         const [state, source] = await Promise.all([worker.read(), this.reader.read({ fresh, ...(conversationIds !== undefined ? { conversationIds } : {}) })]);
         return this.attach(state, source);

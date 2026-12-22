@@ -1,3 +1,4 @@
+import { evaluationHooks } from './evaluation-hooks.js';
 import { randomUUID } from 'node:crypto';
 import { AppError, databaseError } from './errors.js';
 import { startEvaluationBatch, processTask, recoverEvaluationJobs } from './evaluation-service.js';
@@ -86,8 +87,7 @@ export function cancelAutomationJob(state, job, { reason, author }, date = new D
 function fencedStore(store, job) {
   return {
     read: () => store.read(),
-    supportsAutomaticFap: store.supportsAutomaticFap,
-    wakeAutomaticFap: () => store.wakeAutomaticFap?.(),
+    ...evaluationHooks(store),
     ...(store.readWithConversations ? { readWithConversations: options => store.readWithConversations(options) } : {}),
     transaction: fn => store.transaction(async state => {
       const current = state.jobs.find(j => j.id === job.id);
