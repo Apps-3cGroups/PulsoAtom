@@ -659,3 +659,54 @@ test('alternate structured answers cannot bypass refusals, truncation, or tool c
   const response = flashPayload(); response.choices[0].message.tool_calls = [];
   assert.equal((await flashEvaluator(response).instance.evaluate(conversation, variables)).results.length, 2);
 });
+
+const confusion = { ...variables[0], id: 'asistente_confundio_producto', method: 'IA + código', phase: 2 };
+const productChat = { ...conversation, messages: [
+  { ...conversation.messages[0], text: 'Busco Producto Azul 5 mg.' },
+  { ...conversation.messages[1], text: 'Hay Producto Azul 10 mg.' },
+] };
+const productResult = () => ({
+  ...valid().results.event, product_scope_complete: true,
+  product_pairs: [{ request_message_id: 'm1', response_message_id: 'm2', requested_product: 'Producto Azul 5 mg',
+    responded_product: 'Producto Azul 10 mg', relation: 'respuesta' }],
+});
+
+test('Clef alternate channel keeps the declared product extraction pending OneLake in both formats', async () => {
+  for (const responseFormat of ['json_schema', 'json_object']) {
+    for (const status of ['evaluado', 'no_evaluado']) {
+      const item = productResult();
+      if (status === 'no_evaluado') Object.assign(item, { status, value: null, evidence_message_ids: [],
+        product_scope_complete: false, product_pairs: [] });
+      const raw = valid();
+      raw.results[confusion.id] = item;
+      const { instance } = evaluator(envelope(flashPayload(raw)), { model: 'clef-flash', responseFormat });
+      const answer = await instance.evaluate(productChat, [...variables, confusion]);
+      assert.deepEqual(answer.validationErrors, []);
+      assert.equal(answer.results.length, 3);
+      const result = answer.results.find(r => r.variableId === confusion.id);
+      assert.deepEqual(result.productExtraction.product_pairs, item.product_pairs);
+      assert.equal(result.productExtraction.product_scope_complete, item.product_scope_complete);
+      assert.equal(result.value, null);
+      assert.equal(result.status, 'no_evaluado');
+    }
+  }
+});
+
+test('Clef alternate channel scopes product fields and still rejects malformed or extraneous data', async () => {
+  for (const [change, id, rule] of [
+    [(p, event) => { event.product_pairs = []; }, 'event', 'unexpected_fields'],
+    [(p, event) => { event.product_scope_complete = false; }, 'event', 'unexpected_fields'],
+    [p => { p.analysis = 'PRIVATE_NOTE'; }, confusion.id, 'unexpected_fields'],
+    [p => { p.product_pairs[0].extra = 'PRIVATE_NOTE'; }, confusion.id, 'invalid_product_pairs'],
+    [p => { p.product_pairs[0].request_message_id = 'm2'; }, confusion.id, 'invalid_product_pairs'],
+    [p => { delete p.product_scope_complete; }, confusion.id, 'invalid_product_pairs'],
+  ]) {
+    const raw = valid();
+    raw.results[confusion.id] = productResult();
+    change(raw.results[confusion.id], raw.results.event);
+    const answer = await flashEvaluator(flashPayload(raw)).instance.evaluate(productChat, [...variables, confusion]);
+    assert.deepEqual(answer.validationErrors.map(e => [e.variableId, e.rules]), [[id, [rule]]]);
+    assert.equal(answer.results.length, 2);
+    assert.equal(JSON.stringify(answer).includes('PRIVATE_NOTE'), false);
+  }
+});
