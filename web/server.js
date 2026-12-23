@@ -17,7 +17,7 @@ export function createWebServer({ apiTarget = process.env.API_PROXY_TARGET || pr
   app.use(basePath, express.static(dist, { index: false }));
   app.use(basePath, (req, res, next) => {
     if (req.method !== 'GET' || path.extname(req.path) || !req.accepts('html')) return next();
-    res.sendFile(path.join(dist, 'index.html'));
+    res.sendFile('index.html', { root: dist });
   });
   app.use((_req, res) => res.status(404).send(`Ruta no encontrada. Abre ${basePath}.`));
   return app;

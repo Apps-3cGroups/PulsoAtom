@@ -64,12 +64,16 @@ export class Somos3cPersonIdentity {
       ...(credentials ? { passwordHash: row.passwordHash } : {}),
     };
   }
-  async lookup(email, { credentials = false } = {}) {
+  async lookup(email, { credentials = false, institutionalOnly = false } = {}) {
     const [rows] = await this.pool.execute(`SELECT CodigoPersona AS id, NombreCompleto AS name, IsActivo AS active
+      ${institutionalOnly ? ', CorreoElectronico_Institucional AS institutionalEmail' : ''}
       ${credentials ? ', Credenciales AS passwordHash' : ''}
       FROM ${this.table} WHERE LOWER(?) IN (LOWER(CorreoElectronico_Institucional),
       LOWER(CorreoElectronico_Personal), LOWER(CorreoElectronico_Alternativo)) LIMIT 2`, [email]);
     if (rows.length > 1) throw new AppError(409, 'Este correo identifica varias cuentas de origen. Usa un correo único.', 'AMBIGUOUS_IDENTITY');
+    // A personal alias or a match under MySQL's accent-insensitive collation
+    // must never redirect an access code to a different mailbox.
+    if (institutionalOnly && rows[0]?.institutionalEmail?.trim().toLowerCase() !== email.trim().toLowerCase()) return null;
     return rows[0] ? this.normalize(rows[0], email, credentials) : null;
   }
   async byId(id) {

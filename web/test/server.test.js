@@ -7,7 +7,7 @@ import express from 'express';
 import { createWebServer } from '../server.js';
 
 test('el servidor respeta /pulsoAtom, recarga rutas internas y conserva el prefijo de la API', async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), 'pulso-web-test-'));
+  const directory = await mkdtemp(path.join(tmpdir(), '.pulso-web-test-'));
   await writeFile(path.join(directory, 'index.html'), '<!doctype html><html lang="es"><body>Pulso</body></html>');
   await writeFile(path.join(directory, 'asset.js'), 'const pulso = true;');
   const api = express();

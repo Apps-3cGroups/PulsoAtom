@@ -8,9 +8,13 @@ import { sendMail } from './services/tdMailService.js';
 export const normalizeEmail = value => String(value || '').trim().toLowerCase();
 export const isLocalAccount = user => !!user && !user.externalId;
 export const accountEmail = user => user.loginEmail || (!user.email?.endsWith('@pulso.local') ? user.email : null);
+function deliverySummary({ at, status }) {
+  return { at, status: status === 'pending' && Date.now() - Date.parse(at) > 60_000 ? 'unconfirmed' : status };
+}
 export const accountSummary = user => ({ id: user.id, name: userDisplayName(user), email: accountEmail(user), role: user.role,
   active: user.active, sourceManaged: !!user.externalId && (!user.externalGrant || !!user.sourceAdministrator), provider: isLocalAccount(user) ? 'local' : 'somos',
-  pendingActivation: isLocalAccount(user) && !user.passwordHash });
+  pendingActivation: isLocalAccount(user) && !user.passwordHash && !user.otpVerifiedAt,
+  ...(user.lastOtpDelivery && { lastOtpDelivery: deliverySummary(user.lastOtpDelivery) }) });
 export const readAccounts = store => store.readUsers ? store.readUsers() : store.read().then(state => state.users);
 export const readAccountByEmail = async (store, email) => store.readUserByEmail ? store.readUserByEmail(email)
   : (await readAccounts(store)).find(user => normalizeEmail(user.email) === normalizeEmail(email));
@@ -28,7 +32,7 @@ export function mountAccessAccounts(app, prefix, { store, config, identity, tran
   const realMode = (_req, _res, next) => config.demo ? next(new AppError(409, 'Esta operación requiere el modo real.', 'DEMO_MODE')) : next();
   const issueLink = (user, actorId) => {
     const token = newToken();
-    const purpose = user.passwordHash ? 'reset' : 'activation';
+    const purpose = user.passwordHash || user.otpVerifiedAt ? 'reset' : 'activation';
     user.passwordSetup = { tokenHash: tokenHash(token), purpose, createdAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + (purpose === 'activation' ? 24 : 1) * 3600000).toISOString() };
     auditAccess(user, 'password_link', actorId, { purpose });
@@ -68,6 +72,7 @@ export function mountAccessAccounts(app, prefix, { store, config, identity, tran
       user.passwordHash = passwordHash;
       user.passwordChangedAt = new Date().toISOString();
       delete user.passwordSetup;
+      delete user.loginOtp;
       state.sessions = state.sessions.filter(session => session.userId !== user.id);
       auditAccess(user, 'password_set', user.id);
     });
@@ -113,6 +118,7 @@ export function mountAccessAccounts(app, prefix, { store, config, identity, tran
       const revokeSessions = input.active === false || input.role !== undefined && input.role !== user.role;
       Object.assign(user, input, { updatedAt: new Date().toISOString(), updatedBy: req.user.id });
       if (revokeSessions) state.sessions = state.sessions.filter(session => session.userId !== user.id);
+      if (revokeSessions) delete user.loginOtp;
       if (input.active === false) delete user.passwordSetup;
       auditAccess(user, 'updated', req.user.id, input);
       return user;
