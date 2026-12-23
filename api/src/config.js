@@ -14,6 +14,7 @@ export const config = {
   port: Number(process.env.PORT || process.env.API_PORT || 4001),
   origin: process.env.PUBLIC_ORIGIN || 'http://127.0.0.1:3000',
   sessionHours: Number(process.env.SESSION_HOURS || 8),
+  otpSecret: process.env.OTP_SECRET,
   secureCookie: bool(process.env.COOKIE_SECURE),
   timezone: process.env.APP_TIMEZONE || 'America/Tegucigalpa',
   countryTimezones: parseCountryTimezones(process.env.COUNTRY_TIMEZONES),

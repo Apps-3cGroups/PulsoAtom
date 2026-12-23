@@ -26,7 +26,7 @@ export default function PasswordAccess({ onComplete }) {
   return <main className="password-access"><Brand /><section className="login-card">
     <h1>{completing ? 'Define tu contraseña' : 'Recuperar contraseña'}</h1>
     {message ? <Alert type="success" showIcon message={message} /> : <>
-      <p>{completing ? 'Usa al menos 12 caracteres. Esta será tu contraseña para ingresar a Pulso.' : 'Indica el correo de tu cuenta para solicitar un enlace.'}</p>
+      <p>{completing ? 'Usa al menos 12 caracteres. Esta será tu contraseña para ingresar a Pulso.' : 'Este enlace es para cuentas propias de Pulso. Si usas Somos, vuelve al ingreso y solicita un código con tu correo institucional.'}</p>
       {error && <Alert type="error" showIcon message={error.message} />}
       {completing && !token ? <Alert type="warning" showIcon message="El enlace está incompleto. Solicita uno nuevo." /> :
         <Form layout="vertical" onFinish={submit} disabled={busy}>
@@ -38,6 +38,6 @@ export default function PasswordAccess({ onComplete }) {
         </Form>}
       {completing && <Button type="link" disabled={busy} onClick={() => navigate('/recuperar-clave')}>Solicitar otro enlace</Button>}
     </>}
-    <Button block style={{ marginTop: 16 }} disabled={busy} onClick={() => navigate('/', { replace: true })}>Volver al ingreso</Button>
+    <Button block style={{ marginTop: 16 }} disabled={busy} onClick={() => navigate('/', { replace: true })}>{completing ? 'Volver al ingreso' : 'Ingresar con código'}</Button>
   </section></main>;
 }

@@ -959,6 +959,21 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .password-access .login-card { width: min(100%, 480px); }
 .password-access .ant-alert { margin-bottom: 16px; }
 .password-recovery-link { display: block; text-align: center; margin-top: 16px; }
+.login-card { min-width: 0; overflow-wrap: anywhere; }
+.login-card > .ant-alert { margin-bottom: 16px; }
+.login-card .login-code { font: 500 min(10vw, calc(22px * var(--font-scale, 1))) 'JetBrains Mono', monospace; text-align: center; letter-spacing: .32em; }
+.login-code-actions { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+.login-code-actions .ant-btn, .login-card .login-method { padding-inline: 0; height: auto; white-space: normal; }
+.login-card .login-method { margin-top: 14px; }
+.login-card .login-method:not(:disabled), .login-code-actions .ant-btn:not(:disabled) { color: var(--accent); }
+.login-card .login-method:not(:disabled):hover, .login-code-actions .ant-btn:not(:disabled):hover { text-decoration: underline; }
+@media (max-width: 700px) {
+  .login-intro { display: none; }
+  .login-grid { grid-template-columns: minmax(0, 1fr); width: min(100%, 480px); align-self: center; padding-block: 24px; }
+  .login-card .ant-input:not(.login-code) { font-size: max(16px, calc(13px * var(--font-scale, 1))); }
+  .login-card .ant-btn { height: auto; min-height: 40px; white-space: normal; }
+  .login-brand { flex-wrap: wrap; gap: 10px; }
+}
 .access-create-fields { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(220px, 1fr) 180px; gap: 16px; }
 @media (max-width: 800px) { .access-create-fields { grid-template-columns: 1fr; gap: 0; } }
 

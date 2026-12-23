@@ -8,6 +8,7 @@ import { EmptyState, ErrorState, LoadingState, PageHeading } from '../components
 import AppearanceSettings from '../components/AppearanceSettings';
 
 const roles = [{ value: 'supervisor', label: 'Supervisor' }, { value: 'admin', label: 'Administrador' }];
+const deliveryLabels = { pending: 'Envío pendiente', accepted: 'Aceptado por el servicio de correo', failed: 'Falló el envío', unconfirmed: 'Envío sin confirmar' };
 export default function Access() {
   const { user, bootstrap } = usePortal();
   const canManage = user.role === 'admin' && bootstrap.mode === 'real';
@@ -42,7 +43,7 @@ export default function Access() {
     const saved = await save('new', '/access/users', { method: 'POST', body: values });
     if (!saved) return;
     createForm.resetFields(); setSearch(''); setPage(Math.ceil((items.length + 1) / 10));
-    message.success(saved.provider === 'somos' ? 'Acceso creado. Ingresará con su correo y contraseña habituales.' : 'Usuario creado. Debe definir su contraseña para ingresar.');
+    message.success(saved.provider === 'somos' ? 'Acceso creado. Puede solicitar un código con su correo institucional.' : 'Usuario creado. Puede ingresar con un código o definir una contraseña.');
   };
   const update = async (item, values) => {
     const saved = await save(item.id, `/access/users/${encodeURIComponent(item.id)}`, { method: 'PATCH', body: values });
@@ -50,12 +51,12 @@ export default function Access() {
   };
   const filtered = items.filter(item => `${item.name} ${item.email || ''}`.toLowerCase().includes(search.toLowerCase()));
   return <div>
-    <PageHeading eyebrow="ADMINISTRACIÓN" title="Accesos a Pulso" description="Agrega usuarios y administra sus permisos. Todos ingresan con correo y contraseña." />
+    <PageHeading eyebrow="ADMINISTRACIÓN" title="Accesos a Pulso" description="Agrega usuarios y administra sus permisos. Pueden ingresar con un código por correo o con su contraseña." />
     <AppearanceSettings />
     {error && !editing && <Alert type="error" showIcon message={error.message} style={{ marginBottom: 16 }} />}
     <section className="evaluation-card access-create">
       <h2>Agregar usuario</h2>
-      <p>Si ya tiene una cuenta en Somos, conservará sus credenciales. De lo contrario, recibirá un enlace para definir su contraseña de Pulso.</p>
+      <p>Para cuentas de Somos, usa el correo institucional. Las cuentas propias de Pulso también reciben un enlace para definir una contraseña opcional.</p>
       <Form name="create-account" form={createForm} layout="vertical" onFinish={create} initialValues={{ role: 'supervisor' }} disabled={saving.has('new')}>
         <div className="access-create-fields">
           <Form.Item name="name" label="Nombre completo" rules={[{ required: true, whitespace: true, min: 2, max: 100, message: 'Indica el nombre completo.' }]}><Input maxLength={100} autoComplete="off" /></Form.Item>
@@ -71,7 +72,12 @@ export default function Access() {
         { title: 'Usuario', render: (_, item) => <div><b>{item.name}</b><div className="muted small">{item.email || 'Correo disponible al próximo ingreso'}</div></div> },
         { title: 'Cuenta', render: (_, item) => item.provider === 'local' ? 'Pulso' : 'Somos' },
         { title: 'Rol', render: (_, item) => item.role === 'admin' ? 'Administrador' : 'Supervisor' },
-        { title: 'Estado', render: (_, item) => <Tag color={!item.active ? 'default' : item.pendingActivation ? 'orange' : 'green'}>{!item.active ? 'Inactivo' : item.pendingActivation ? 'Pendiente de activación' : 'Activo'}</Tag> },
+        { title: 'Estado', render: (_, item) => <div>
+          <Tag color={!item.active ? 'default' : item.pendingActivation ? 'orange' : 'green'}>{!item.active ? 'Inactivo' : item.pendingActivation ? 'Pendiente de activación' : 'Activo'}</Tag>
+          {item.lastOtpDelivery && <div className="muted small">
+            Último código · {deliveryLabels[item.lastOtpDelivery.status]} · {new Date(item.lastOtpDelivery.at).toLocaleString('es-HN', { timeZone: bootstrap.timezone })}
+          </div>}
+        </div> },
         { title: 'Acciones', render: (_, item) => {
           const busy = saving.has(item.id);
           return <Space wrap>

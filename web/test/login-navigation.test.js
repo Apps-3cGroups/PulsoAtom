@@ -62,6 +62,11 @@ async function render(path, { restored = false, fail = false } = {}) {
     let status = 200, data;
     if (path.endsWith('/meta')) data = { mode: 'real', authMode: 'somos3c-email', appearance: { fontScale: 1 } };
     else if (path.endsWith('/auth/me')) { status = sessionUser ? 200 : 401; data = { user: sessionUser }; }
+    else if (path.endsWith('/auth/otp/request')) { status = 202; data = { message: 'Solicitud recibida.' }; }
+    else if (path.endsWith('/auth/otp/verify')) {
+      status = rejectLogin ? 401 : 200;
+      data = rejectLogin ? { error: { message: 'Código incorrecto o vencido.' } } : { user };
+    }
     else if (path.endsWith('/auth/login')) {
       status = rejectLogin ? 401 : 200;
       data = rejectLogin ? { error: { message: 'Credenciales inválidas' } } : { user };
@@ -75,19 +80,60 @@ async function render(path, { restored = false, fail = false } = {}) {
   await act(async () => root.render(h(BrowserRouter, { basename: '/pulsoAtom' }, h(App))));
 }
 
-async function signIn() {
-  for (const [selector, value] of [['input[type="text"]', 'qa@example.test'], ['input[type="password"]', 'synthetic-password']]) {
-    const input = document.querySelector(selector); assert.ok(input, selector);
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
-      input.dispatchEvent(new window.Event('input', { bubbles: true }));
-    });
-  }
+const button = label => [...document.querySelectorAll('button')].find(item => item.textContent.includes(label));
+async function fill(selector, value) {
+  const input = document.querySelector(selector); assert.ok(input, selector);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+}
+async function submit() {
   await act(async () => {
     document.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await new Promise(resolve => setTimeout(resolve, 50));
   });
 }
+
+async function signIn() {
+  await act(async () => button('Usar contraseña').click());
+  await fill('input[type="text"]', 'qa@example.test');
+  await fill('input[type="password"]', 'synthetic-password');
+  await submit();
+}
+
+test('código por defecto, reenvío limitado y entrada a Resumen sin exponer el código en la URL', async () => {
+  await render('/pulsoAtom/historico?page=2');
+  assert.ok(button('Enviar código'));
+  assert.equal(document.querySelector('input[type="password"]'), null);
+  await fill('#email', 'QA@example.test');
+  await submit();
+  assert.deepEqual(requests.at(-1).body, { email: 'qa@example.test' });
+  assert.equal(requests.at(-1).path, '/pulsoAtom/api/auth/otp/request');
+  assert.equal(button('Reenviar en').disabled, true);
+  await fill('input[autocomplete="one-time-code"]', '012345');
+  await submit();
+  const verify = requests.find(r => r.path.endsWith('/auth/otp/verify'));
+  assert.deepEqual(verify.body, { email: 'qa@example.test', code: '012345' });
+  assert.equal(verify.method, 'POST');
+  assert.equal(window.location.href, 'http://localhost/pulsoAtom');
+  assert.equal(document.querySelector('[data-testid="destination"]')?.textContent, '/');
+});
+
+test('un código rechazado permite corregir el correo o ingresar con contraseña', async () => {
+  await render('/pulsoAtom/', { fail: true });
+  await fill('#email', 'qa@example.test');
+  await submit();
+  await fill('#code', '123456');
+  await submit();
+  assert.match(document.body.textContent, /Código incorrecto/);
+  await act(async () => button('Cambiar correo').click());
+  assert.equal(document.querySelector('#email').value, 'qa@example.test');
+  assert.equal(document.querySelector('#code'), null);
+  await act(async () => button('Usar contraseña').click());
+  assert.ok(document.querySelector('input[type="password"]'));
+  assert.equal(requests.some(r => r.path.endsWith('/bootstrap')), false);
+});
 
 test('successful sign-in from Histórico replaces the route with Resumen and clears old filters and hash', async () => {
   await render('/pulsoAtom/historico?country=HN&page=4#resultado');

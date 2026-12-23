@@ -1,6 +1,7 @@
 import { mountConversationExports } from './conversation-export-routes.js';
 import { mountFlagTypes, flagTypes, assignFlagType, flagTypeId } from './flag-types.js';
 import { mountAccessAccounts, readAccountByEmail, normalizeEmail } from './access-accounts.js';
+import { mountOtpLogin } from './otp-login.js';
 import { mountAutomationRoutes } from './automation-routes.js';
 import { mountAdvisorMappingRoutes } from './advisor-mapping-routes.js';
 import { mountFapConversationRoutes } from './fap-conversation-routes.js';
@@ -99,7 +100,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
   });
   app.use(prefix, async (req, _res, next) => {
     // Public credential flows must work even with an old Somos cookie and an unavailable identity source.
-    if (['/auth/login', '/auth/password/request', '/auth/password/complete'].includes(req.path)) return next();
+    if (['/auth/login', '/auth/otp/request', '/auth/otp/verify', '/auth/password/request', '/auth/password/complete'].includes(req.path)) return next();
     const token = req.cookies[cookieName];
     if (typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token)) {
       const state = store.readAuthentication ? await store.readAuthentication(tokenHash(token)) : await store.read();
@@ -117,16 +118,28 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     next();
   });
   const cookieOptions = { httpOnly: true, sameSite: 'strict', secure: config.secureCookie, path: basePath, maxAge: config.sessionHours * 3600000 };
-  async function signIn(req, res, user) {
+  async function startSession(req, res, authorize) {
     const token = newToken();
-    await authenticationTransaction(state => {
+    const user = await authenticationTransaction(state => {
+      const authorized = authorize(state);
+      // Failed attempts must commit their counter, without issuing a session.
+      if (!authorized) return null;
+      state.sessions = state.sessions.filter(s => Date.parse(s.expiresAt) > Date.now() && s.id !== req.sessionId);
+      state.sessions.push({ id: tokenHash(token), userId: authorized.id, expiresAt: new Date(Date.now() + cookieOptions.maxAge).toISOString() });
+      return publicUser(authorized);
+    });
+    if (!user) return false;
+    res.set('Cache-Control', 'no-store').cookie(cookieName, token, cookieOptions).json({ user, mode: config.demo ? 'demo' : 'real' });
+    return true;
+  }
+  function signIn(req, res, user) {
+    return startSession(req, res, state => {
       const current = state.users.find(item => item.id === user.id && item.active);
       if (!current || (!current.externalId && current.passwordHash !== user.passwordHash)) throw new AppError(401, 'El acceso cambió. Inicia sesión nuevamente.', 'INVALID_CREDENTIALS');
-      state.sessions = state.sessions.filter(s => Date.parse(s.expiresAt) > Date.now() && s.id !== req.sessionId);
-      state.sessions.push({ id: tokenHash(token), userId: user.id, expiresAt: new Date(Date.now() + cookieOptions.maxAge).toISOString() });
+      return current;
     });
-    res.cookie(cookieName, token, cookieOptions).json({ user: publicUser(user), mode: config.demo ? 'demo' : 'real' });
   }
+  mountOtpLogin(app, prefix, { store, config, identity, transaction: authenticationTransaction, externalUserId, startSession, mail: tdServices.mail });
   const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, skipSuccessfulRequests: true, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: { code: 'RATE_LIMIT', message: 'Demasiados intentos. Intenta de nuevo en unos minutos.' } } });
   app.post(`${prefix}/auth/demo`, loginLimiter, async (req, res) => {
     if (!config.demo) throw new AppError(404, 'La demostración está deshabilitada.');
@@ -220,6 +233,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
       const id = externalUserId(source.id);
       let user = state.users.find(item => item.id === id);
       if (!user) { user = { id, externalId: source.id, email: `${id.replace(':', '-')}@pulso.local`, createdAt: new Date().toISOString() }; state.users.push(user); }
+      delete user.loginOtp;
       Object.assign(user, { name: source.name, role: input.role, active: true, externalGrant: true, updatedBy: req.user.id, updatedAt: new Date().toISOString() });
       return { id, externalId: source.id, name: source.name, role: user.role, active: true };
     });
@@ -232,6 +246,7 @@ export function createApp(store, config, evaluator = registryFromEnv({ demo: con
     const grant = await authenticationTransaction(state => {
       const user = state.users.find(item => item.id === req.params.id && item.externalGrant);
       if (!user) throw new AppError(404, 'Acceso no encontrado.', 'NOT_FOUND');
+      delete user.loginOtp;
       Object.assign(user, input, { updatedBy: req.user.id, updatedAt: new Date().toISOString() });
       return { id: user.id, externalId: user.externalId, name: user.name, role: user.role, active: user.active };
     });

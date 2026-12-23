@@ -92,6 +92,7 @@ Completa **`api/.env`**, que está excluido del control de versiones. No uses va
 | `GATEWAY_BASE_URL`, `AGENT_SHARED_TOKEN`, `GATEWAY_PORTAL_KEY` | Conexión privada a GatewayAgents. Clave solo en backend; identidad `portal-pulso`. |
 | `CLEF_*`, `GEMMA_*` | Ajustes iniciales y límites de generación. Herramientas, IDs y activación se pueden guardar en Evaluaciones → Herramientas internas → Modelos locales. |
 | `PUBLIC_ORIGIN`, `SESSION_HOURS`, `COOKIE_SECURE` | Origen autorizado y sesiones. Ajustar el origen exacto y habilitar cookies seguras al usar HTTPS. |
+| `OTP_SECRET` | Secreto aleatorio de al menos 32 bytes para autenticar códigos. Compartir entre instancias de la API. En una sola instancia se puede omitir y el proceso generará uno en memoria. Al reiniciar se invalidarán los códigos pendientes. |
 | `APP_TIMEZONE` | Zona horaria de presentación; el horario diario también conserva su propia zona. |
 | `TD_API_BASE_URL` | URL base de la API TD para S3 y SMTP. Se configura solo en `api/.env`; no se envía al navegador. También se acepta la clave heredada `URL-Base`. |
 
@@ -100,13 +101,23 @@ Para usar la base propia en otra instalación:
 1. Crear la base MySQL `dbPulsosAtom` con `utf8mb4`, usando una cuenta autorizada para aplicar migraciones.
 2. Completar `APP_DB_*` y la sección `IDENTITY_*`; después cambiar `DEMO_MODE=false` cuando exista una cuenta inicial habilitada.
 3. Desde `api/`, ejecutar `npm run db:migrate`, `npm run db:seed` y `npm run access:bootstrap -- <correo exacto>`.
-4. Reiniciar la API y entrar con el correo y contraseña existentes de Somos3C. El histórico real se lee desde Atom; las conversaciones de demostración nunca se importan.
+4. Reiniciar la API y solicitar un código con el correo institucional de Somos3C o usar la contraseña existente. El histórico real se lee desde Atom. Las conversaciones de demostración nunca se importan.
 
 Una conexión ausente o fallida no activa el modo demo como respaldo. En la conexión facilitada se verificaron las 16 tablas, el seed de 130 variables y la lectura de 233 conversaciones de Atom. La instalación local ya usa `DEMO_MODE=false` y tiene un administrador inicial autorizado. El archivo `.env` local no se versiona.
 
-El ingreso utiliza un solo formulario de correo y contraseña. Pulso resuelve primero las cuentas propias en `users`; las valida localmente sin consultar Somos. Cuando no es una cuenta propia, la integración `IDENTITY_MODE=person-email` busca el correo en `dbSomos3c_2.tblPersonas` y comprueba las credenciales y el estado de origen. Un intento incorrecto o una cuenta local inactiva nunca cambia de proveedor. Los permisos e identificadores existentes se conservan.
+### Ingreso con código por correo
 
-Desde **Accesos**, un administrador agrega nombre, correo y rol. Si el correo corresponde a una identidad de Somos habilitada, se concede su acceso habitual; si no existe, se crea una cuenta propia pendiente de activación. La comprobación de duplicados requiere que Somos responda durante el alta cuando está configurado. El usuario define su contraseña mediante un enlace de un solo uso (24 horas para activar; una hora para restablecer). Se envía por el servicio TD configurado en `TD_API_BASE_URL`; si falla, el administrador puede copiar y entregar el enlace. No se envían contraseñas ni se copian hashes de Somos. Las contraseñas locales utilizan el hash scrypt existente.
+El botón **Enviar código** es la opción principal. Las cuentas propias usan el correo registrado en Pulso, incluso si todavía no han definido su contraseña. En Somos3C (`IDENTITY_MODE=person-email`) se requiere un correo institucional único, una persona activa y un permiso activo en Pulso. No hace falta una contraseña previa. Los alias personales y alternativos quedan fuera del envío. La integración heredada `portal-user` conserva el ingreso con contraseña.
+
+El usuario escribe los seis dígitos del último correo en el formulario. El código vence a los cinco minutos y permite cinco intentos. El reenvío sustituye el código anterior. Se permite una solicitud por minuto y hasta cinco en quince minutos por cuenta. La aplicación también limita a 60 las solicitudes y a 60 las verificaciones fallidas por dirección de red en quince minutos. Si la API recibe todas las peticiones desde el mismo proxy, ese límite se comparte.
+
+Las rutas `POST /pulsoAtom/api/auth/otp/request` y `POST /pulsoAtom/api/auth/otp/verify` reciben JSON con `email` y, al validar, `code` como texto. El primer paso devuelve 202 sin confirmar la existencia de la cuenta ni la entrega. Un administrador puede consultar en **Accesos** la fecha y el estado del último envío al recargar el listado. La aceptación por TD no garantiza la recepción en el buzón. Se usa el servicio de correo de `TD_API_BASE_URL`.
+
+El registro de usuario guarda un HMAC del código ligado a la cuenta, correo y solicitud, junto con su vencimiento y los límites de uso. El envío se realiza fuera del bloqueo de autenticación. Consumir el código y crear la sesión son una sola transacción. No se requieren migraciones ni escrituras en Somos3C. Ver [pruebas de ingreso OTP](docs/QA_OTP.md).
+
+**Usar contraseña** conserva la validación de cuentas propias en `users` sin consultar Somos. Para las demás, `IDENTITY_MODE=person-email` consulta `dbSomos3c_2.tblPersonas` y comprueba las credenciales y el estado de origen. Un intento incorrecto o una cuenta local inactiva nunca cambia de proveedor. Los permisos e identificadores existentes se conservan.
+
+Desde **Accesos**, un administrador agrega nombre, correo y rol. Si el correo corresponde a una identidad de Somos habilitada, se concede su acceso habitual. Si no existe, se crea una cuenta propia pendiente de activación. La comprobación de duplicados requiere que Somos responda durante el alta cuando está configurado. La primera validación por código también activa la cuenta. El usuario puede definir su contraseña mediante un enlace de un solo uso (24 horas para activar y una hora para restablecer). Si falla el envío por TD, el administrador puede copiar y entregar el enlace. Los códigos de ingreso nunca se muestran al administrador. Las contraseñas locales utilizan el hash scrypt existente.
 
 El listado permite editar nombre de cuentas propias y rol, activar/inactivar y renovar enlaces. Inactivar revoca sesiones y enlaces; completar un cambio de contraseña revoca las sesiones anteriores. Los cambios quedan auditados en el usuario. La recuperación pública siempre devuelve un mensaje genérico. Los enlaces utilizan fragmentos de URL para no enviar el token en la ruta HTTP. Las cuentas de Somos mantienen su recuperación en Somos. Detalle y validación: [QA de acceso unificado](docs/QA_ACCESO_UNIFICADO.md).
 
