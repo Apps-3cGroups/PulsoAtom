@@ -310,14 +310,29 @@ export class MysqlStore {
       return state;
     });
   }
-  async loadEvaluationWorker(connection, jobId) {
+  async loadEvaluationWorker(connection, jobId, recovery) {
     const state = await this.load(connection, ['jobs', 'catalog', 'catalogVersions', 'modelPolicies']);
-    for (const key of ['tasks', 'attempts', 'evaluations']) {
-      const [rows] = await connection.execute(`SELECT payload FROM ${tables[key]}
-        WHERE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.jobId')) = ? ORDER BY sequence_id`, [jobId]);
-      state[key] = rows.map(row => decode(row.payload));
+    // Repair only needs the selected pair and the other tasks' counters.
+    // Preserve the complete job and all newer jobs for supersession checks.
+    if (recovery) {
+      const [tasks] = await connection.execute(`SELECT IF(conversation_key = ?, payload, ${navigationSummaryProjection('tasks')}) AS payload
+        FROM evaluation_tasks WHERE job_key = ? ORDER BY sequence_id`, [recovery.cid, jobId]);
+      state.tasks = tasks.map(r => decode(r.payload));
+      const [results] = await connection.execute('SELECT payload FROM evaluations WHERE conversation_key = ? ORDER BY sequence_id', [recovery.cid]);
+      state.evaluations = results.map(r => decode(r.payload));
+      const ids = state.evaluations.find(e => e.id === recovery.oldId)?.attemptIds || [];
+      if (ids.length) {
+        const [attempts] = await connection.query('SELECT payload FROM evaluation_attempts WHERE id IN (?) ORDER BY sequence_id', [ids]);
+        state.attempts = attempts.map(r => decode(r.payload));
+      }
+    } else {
+      for (const key of ['tasks', 'attempts', 'evaluations']) {
+        const [rows] = await connection.execute(`SELECT payload FROM ${tables[key]}
+          WHERE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.jobId')) = ? ORDER BY sequence_id`, [jobId]);
+        state[key] = rows.map(row => decode(row.payload));
+      }
     }
-    const ids = state.jobs.find(job => job.id === jobId)?.conversationIds || [];
+    const ids = recovery ? [recovery.cid] : state.jobs.find(job => job.id === jobId)?.conversationIds || [];
     for (const batch of rowBatches(ids.map(id => [id]))) {
       const [refs] = await connection.execute(`SELECT payload FROM operational_refs WHERE id IN (${batch.map(() => '?').join(',')})`, batch.flat());
       state.operationalRefs.push(...refs.map(row => decode(row.payload)));
@@ -329,8 +344,8 @@ export class MysqlStore {
     }
     return state;
   }
-  evaluationWorker(jobId) {
-    const load = connection => this.loadEvaluationWorker(connection, jobId);
+  evaluationWorker(jobId, recovery) {
+    const load = connection => this.loadEvaluationWorker(connection, jobId, recovery);
     return {
       read: () => this.readSnapshot(load),
       transaction: fn => this.transaction(fn, ['jobs', 'tasks', 'attempts', 'evaluations', 'operationalRefs'], load),
@@ -478,6 +493,12 @@ export class MysqlStore {
         if (key === 'sessions') for (const id of before.keys()) if (!after.has(id)) await connection.execute('DELETE FROM sessions WHERE id = ?', [id]);
       }
       for (const key of ['settings', 'metadata']) if (JSON.stringify(previous[key]) !== JSON.stringify(draft[key])) await connection.execute('INSERT INTO portal_settings (id, payload) VALUES (?, ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload)', [key, JSON.stringify(draft[key])]);
+      if (draft.clefRecoveryDone) {
+        const [receipt] = await connection.execute(`UPDATE clef_recovery_queue
+          SET state='completed', reason=NULL, attempts=attempts+1, finished_at=UTC_TIMESTAMP(3)
+          WHERE task_id=? AND state='waiting'`, [draft.clefRecoveryDone]);
+        if (receipt.affectedRows !== 1) throw new Error('La tarea de Clef ya no está pendiente.');
+      }
       if (draft.fapAutomaticChecks?.length) await this.fapShortagePilot.enqueueAutomatic(connection, draft.fapAutomaticChecks);
       if (draft.productConfusionAutomaticChecks?.length) await this.productConfusionVerifications.enqueue(connection, draft.productConfusionAutomaticChecks);
       if (draft.priceAutomaticChecks?.length) await this.priceVerifications.enqueue(connection, draft.priceAutomaticChecks);
@@ -535,9 +556,9 @@ export class AtomHistoryStore {
     const [state, source] = await Promise.all([this.readEvaluationConfiguration(), this.reader.read({ fresh: true, conversationIds })]);
     return this.attach(state, source);
   }
-  evaluationWorker(jobId) {
+  evaluationWorker(jobId, recovery) {
     if (!this.base.evaluationWorker) return this;
-    const worker = this.base.evaluationWorker(jobId);
+    const worker = this.base.evaluationWorker(jobId, recovery);
     return {
       ...worker,
       ...evaluationHooks(this),

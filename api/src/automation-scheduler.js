@@ -343,7 +343,10 @@ export async function runAutomationTick(store, evaluator, date = new Date()) {
   state = await readState(store);
   const candidates = state.jobs.filter(j => j.automation && state.tasks.some(t => t.jobId === j.id && runnable(state, j, t, date)))
     .sort((a, b) => (a.lastServedAt || a.createdAt).localeCompare(b.lastServedAt || b.createdAt));
-  if (!candidates.length) return null;
+  if (!candidates.length) {
+    store.runIdleClefRecovery?.(state, date);
+    return null;
+  }
   const execution = await startAutomationWorker(store, evaluator, candidates[0].id, date);
   if (execution) execution.completion.catch(error => console.error('Automatización Pulso:', error.code || error.name));
   return execution;

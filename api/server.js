@@ -1,3 +1,5 @@
+import { createRecoveryRunner } from './src/clef-recovery.js';
+import { refreshAutomationJob } from './src/automation-scheduler.js';
 import { startProductConfusionWorker } from './src/product-confusion-review.js';
 import { migrateProductConfusionCatalog } from './src/product-confusion-catalog-migration.js';
 import { config, databaseConfig, atomDatabaseConfig, identityDatabaseConfig, businessHoursDatabaseConfig } from './src/config.js';
@@ -44,6 +46,9 @@ const identity = identityOptions ? identityOptions.mode === 'person-email' ? new
 const app = createApp(store, config, evaluator, identity, {}, { businessHours });
 // Configuration can be completed in the portal after boot. Each tick checks the
 // saved policy before doing any work; no process restart is needed after edits.
+if (!config.demo && atomOptions && options) {
+  store.runIdleClefRecovery = createRecoveryRunner(store, evaluator, refreshAutomationJob);
+}
 const stopScheduler = !config.demo && atomOptions
   ? startDailyScheduler(store, evaluator) : () => {};
 const server = app.listen(config.port, config.host, () => {

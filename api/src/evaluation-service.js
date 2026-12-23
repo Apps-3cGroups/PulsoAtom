@@ -362,11 +362,11 @@ function updateJob(state, id, finished, selectedTaskIds) {
     job.status = 'interrupted'; job.finishedAt = now();
   }
 }
-export async function processTask(store, registry, job, task, conversation, catalog) {
+export async function processTask(store, registry, job, task, conversation, catalog, attemptStore = store) {
   if (!conversation || task.context.sourceHash !== sourceFingerprint(conversation)) throw new AppError(409, 'El contenido de Atom cambió. Crea una nueva muestra.', 'SOURCE_CHANGED');
   const currentContext = jobEvaluationContext(conversation, catalog, job, task.profile.id);
   if (currentContext.promptHash !== task.context.promptHash || currentContext.rulesVersion !== task.context.rulesVersion) throw new AppError(409, 'Las instrucciones cambiaron. Crea una nueva ejecución.', 'PROMPT_CHANGED');
-  const claimed = await store.transaction(s => { const t = s.tasks.find(t => t.id === task.id); if (['completed', 'deferred'].includes(t.status) || t.round !== task.round) return false; t.status = 'running'; t.error = null; return true; });
+  const claimed = await attemptStore.transaction(s => { const t = s.tasks.find(t => t.id === task.id); if (['completed', 'deferred'].includes(t.status) || t.round !== task.round) return false; t.status = 'running'; t.error = null; return true; });
   if (!claimed) return;
   const aiVariables = catalog.filter(v => v.active && supportsAiVariable(v));
   const codeResults = task.codeResults || evaluateCodeVariables(conversation, catalog.filter(v => v.active && supportsCodeVariable(v)));
@@ -387,7 +387,7 @@ export async function processTask(store, registry, job, task, conversation, cata
       if (!pending.length) { lastError = null; break; }
       const attempt = { id: randomUUID(), jobId: job.id, taskId: task.id, round: task.round, profileId: profile.id,
         provider: profile.provider, requestedModel: profile.model, variableIds: pending.map(v => v.id), status: 'running', startedAt: now() };
-      await store.transaction(s => s.attempts.push(attempt));
+      await attemptStore.transaction(s => s.attempts.push(attempt));
       const started = Date.now();
       let attemptMetadata = {};
       try {
@@ -431,7 +431,7 @@ export async function processTask(store, registry, job, task, conversation, cata
           response.failure ? 'No se pudo completar una etapa del adaptador.' : `${itemErrors.length} variables requieren reintento por formato inválido.`,
           response.failure ? nativeFailureCodes.has(response.failure.code) ? response.failure.code : 'EVALUATION_FAILED' : 'INVALID_AI_RESULT') : null;
         profileStates[profile.id] = { ...metadata, results: [...retained.values()], validationErrors: itemErrors };
-        await store.transaction(s => {
+        await attemptStore.transaction(s => {
           Object.assign(s.attempts.find(a => a.id === attempt.id), { status: lastError ? 'partial' : 'completed', finishedAt: now(), durationMs: Date.now() - started,
             ...(responseField ? { responseField } : {}),
             ...(outputSchemaVersion ? { outputSchemaVersion } : {}),
@@ -454,7 +454,7 @@ export async function processTask(store, registry, job, task, conversation, cata
         }
         itemErrors = pending.map(v => ({ variableId: v.id, ...safeError(lastError) }));
         profileStates[profile.id] = { ...metadata, results: [...retained.values()], validationErrors: itemErrors };
-        await store.transaction(s => {
+        await attemptStore.transaction(s => {
           Object.assign(s.attempts.find(a => a.id === attempt.id), { status: 'failed', finishedAt: now(), durationMs: Date.now() - started,
             ...attemptMetadata, error: safeError(lastError), validationErrors: itemErrors });
           s.tasks.find(t => t.id === task.id).profileStates = structuredClone(profileStates);
