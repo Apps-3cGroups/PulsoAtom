@@ -183,6 +183,13 @@ export class AtomReader {
     advisorId === undefined ? [] : [advisorId]);
     return rows.map(row => ({ id: row.id, name: row.name, active: !!row.active, countries: row.countries?.split(',') ?? [] }));
   }
+  async ingestionBusy() {
+    const [rows] = await this.pool.query(`SELECT 1 FROM ${this.tables.batches}
+      WHERE (Estado NOT IN ('LISTO','PARCIAL','ERROR') AND FechaActualizacionUtc >= UTC_TIMESTAMP() - INTERVAL 24 HOUR)
+        OR FechaInicioUtc >= UTC_TIMESTAMP() - INTERVAL 15 MINUTE
+        OR FechaFinUtc >= UTC_TIMESTAMP() - INTERVAL 15 MINUTE LIMIT 1`);
+    return rows.length > 0;
+  }
   async readAutomationSource({ date, timezone }) {
     const { conversations: c, documents: d, countries: p, batches: b, events: e } = this.tables;
     const { start, end } = zonedDayBounds(date, timezone);

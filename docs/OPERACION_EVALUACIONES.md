@@ -67,3 +67,19 @@ Los archivos `UUID.operation.json` y `UUID.log` se guardan con permisos privados
 El código debe llegar al servidor para que la programación incluya abiertas y actualizaciones. Guardar los indicadores en la base no modifica por sí solo un servidor que siga ejecutando una versión anterior. El workflow de despliegue instala y reinicia API/web; no ejecuta estos comandos ni modifica el esquema.
 
 Validación de esta entrega: 46 pruebas de API, 8 pruebas web y compilación de producción bajo `/pulsoAtom`. Incluye casos de nuevos mensajes, cierre, importación idéntica, cambios durante IA, mantenimiento, horario y concurrencia. La etiqueta provisional se comprobó visualmente en un caso sintético identificado como DEMO.
+
+## Recuperación de Clef del 14 al 20 de diciembre de 2026
+
+La migración 015 crea una cola vacía. El proceso solo lee las tareas seleccionadas previamente en Pulso y nunca agrega conversaciones por fecha. En producción la API toma una tarea a la vez con un bloqueo de MySQL compartido entre instancias. Al reiniciar, las tareas sin publicar siguen pendientes.
+
+La recuperación puede iniciar entre las 02:00 y las 17:40 de Honduras, después del horario configurado para la evaluación diaria. Requiere una detección reciente, cupos del día cubiertos según disponibilidad, cola ordinaria libre y ausencia de cargas activas o recientes en Atom. Se respeta la pausa de la automatización y del país. Una llamada ya enviada puede terminar mientras se detecta trabajo nuevo.
+
+Solo se solicita a Clef la variable pendiente de confusión de producto. El resultado parcial previo se conserva. El nuevo resultado y el cambio a `completed` se guardan en una sola transacción tras validar el par con la evaluación original de Gemma. Los cambios de contexto, asignación o documentos pasan a `review` para revisión sin sobrescribir la evaluación. Los errores transitorios tienen hasta tres intentos separados por al menos cinco minutos. Una postergación por prioridad diaria no consume intentos.
+
+Consulta de avance sin exponer contenido de conversaciones
+
+```sql
+SELECT state, reason, COUNT(*) AS total, MAX(finished_at) AS ultimo_cierre_utc
+FROM clef_recovery_queue
+GROUP BY state, reason;
+```

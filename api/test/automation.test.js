@@ -1,3 +1,4 @@
+import { recoverOne, idleForRecovery } from '../src/clef-recovery.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AtomHistoryStore } from '../src/store.js';
@@ -581,3 +582,106 @@ for (const exhausted of [false, true]) {
     }
   });
 }
+
+const idleTime = new Date('2026-12-23T18:00:00Z');
+const clefProduct = 'asistente_confundio_producto';
+async function recoveryFixture() {
+  const f = fixture(call => {
+    const missing = call.id === 'clef-local' && f.calls.length < 3;
+    return { model: call.id, results: call.variableIds.filter(id => !missing || id !== clefProduct).map(variableId =>
+      ({ variableId, type: 'Flag', method: variableId === clefProduct ? 'IA + código' : 'IA', status: 'no_evaluado', value: null, evidence: [] })) };
+  }, 'gateway');
+  await f.store.transaction(s => {
+    const seed = createState(false);
+    s.settings.automation.retries = 0;
+    s.settings.automation.countries.forEach(c => { c.enabled = c.code === 'HN'; c.dailyLimit = 1; });
+    s.catalog.push({ ...seed.catalog.find(v => v.id === clefProduct), active: true });
+    s.catalogVersions.push(...seed.catalogVersions.filter(v => v.itemId === clefProduct));
+  });
+  await f.tick();
+  const row = await f.store.transaction(s => {
+    const day = '2026-12-14';
+    s.jobs[0].automation.activityDate = day;
+    s.dailyAssignments[0].activityDate = day;
+    Object.assign(s.settings.automationRuntime, { activityDate: '2026-12-22', availability: { HN: 0 }, lastSuccessfulDetectionAt: idleTime.toISOString() });
+    const t = s.tasks.find(t => t.profile.id === 'clef-local'), g = s.tasks.find(t => t.profile.id === 'gemma-local');
+    assert.equal(t.status, 'partial');
+    assert.equal(g.status, 'completed');
+    return { tid: t.id, gid: g.id, country: 'HN', cid: t.conversationId, job: t.jobId, oldId: t.evaluationId, gemmaId: g.evaluationId,
+      sourceHash: t.context.sourceHash, sourceVersion: s.dailyAssignments[0].sourceVersion, day, profileHash: t.profile.configurationHash, round: t.round };
+  });
+  f.store.reader = { ingestionBusy: async () => false, read: options => f.store.readWithConversations(options) };
+  f.store.readAutomationState = f.store.read;
+  f.store.evaluationWorker = () => f.store;
+  return { ...f, row, run: () => recoverOne(f.store, f.registry, row, refreshAutomationJob, () => idleTime) };
+}
+
+test('el retroactivo de servidor guarda únicamente el producto pendiente y conserva Gemma y el historial', async () => {
+  const f = await recoveryFixture();
+  const before = await f.store.read();
+  await f.run();
+  const after = await f.store.read();
+  assert.equal(f.calls.length, 3);
+  assert.equal(f.calls.at(-1).id, 'clef-local');
+  assert.deepEqual(f.calls.at(-1).variableIds, [clefProduct]);
+  assert.deepEqual(after.evaluations.slice(0, 2), before.evaluations);
+  assert.deepEqual(after.tasks.find(t => t.id === f.row.gid), before.tasks.find(t => t.id === f.row.gid));
+  assert.deepEqual(after.dailyAssignments, before.dailyAssignments);
+  assert.equal(after.jobs[0].status, 'completed');
+  assert.equal(after.clefRecoveryDone, f.row.tid);
+  await assert.rejects(f.run(), /not_current/);
+  assert.equal(f.calls.length, 3);
+});
+
+for (const [label, change] of [
+  ['carga activa', f => { f.store.reader.ingestionBusy = async () => true; }],
+  ['Gemma reemplazado', f => { f.row.gemmaId = 'otro'; }],
+  ['otra ejecución diaria', f => f.store.transaction(s => { s.jobs.push({ status: 'queued' }); })],
+  ['mensajes distintos', f => f.store.transaction(s => { s.conversations.forEach(c => { c.messages[0].text += ' cambio'; }); })],
+  ['actividad posterior', f => f.store.transaction(s => s.dailyAssignments.push({ ...s.dailyAssignments[0], activityDate: '2026-12-22' }))],
+]) test('el retroactivo se abstiene ante ' + label, async () => {
+  const f = await recoveryFixture();
+  await change(f);
+  const before = await f.store.read();
+  await assert.rejects(f.run());
+  assert.equal(f.calls.length, 2);
+  assert.deepEqual(await f.store.read(), before);
+});
+
+test('el retroactivo deja pasar reintentos, cupos sin reservar, detecciones vencidas y carga nocturna', async () => {
+  const f = await recoveryFixture();
+  const state = await f.store.read();
+  assert.equal(idleForRecovery(state, idleTime), true);
+  assert.equal(idleForRecovery(state, new Date(+idleTime+200000)), false);
+  state.tasks[0].status = 'retry_wait';
+  assert.equal(idleForRecovery(state, idleTime), false);
+  state.tasks[0].status = 'partial';
+  state.settings.automationRuntime.availability.HN = 1;
+  assert.equal(idleForRecovery(state, idleTime), false);
+  state.settings.automationRuntime.availability.HN = 0;
+  const night = new Date('2026-12-23T23:45:00Z');
+  state.settings.automationRuntime.lastSuccessfulDetectionAt = night.toISOString();
+  assert.equal(idleForRecovery(state, night), false);
+});
+
+test('el retroactivo abandona el intento si aparece trabajo diario antes de publicar', async () => {
+  const f = await recoveryFixture();
+  const before = await f.store.read();
+  f.store.reader.read = async options => {
+    await f.store.transaction(s => s.jobs.push({ id: 'daily', status: 'queued' }));
+    return f.store.readWithConversations(options);
+  };
+  await assert.rejects(f.run());
+  const after = await f.store.read();
+  assert.equal(f.calls.length, 3);
+  for (const key of ['tasks', 'attempts', 'evaluations', 'operationalRefs']) assert.deepEqual(after[key], before[key]);
+  assert.equal(after.clefRecoveryDone, undefined);
+});
+
+test('el retroactivo revierte la publicación si el producto continúa incompleto', async () => {
+  const f = await recoveryFixture();
+  const before = await f.store.read();
+  f.calls.length = 0;
+  await assert.rejects(f.run(), /incomplete/);
+  assert.deepEqual(await f.store.read(), before);
+});
