@@ -314,6 +314,13 @@ jobs:
             node "$API/scripts/schedule-automation-start.js" --starts-at=__AUTOMATION_START__ --cancel-before=__AUTOMATION_CANCEL_BEFORE__ --expected-version=__AUTOMATION_EXPECTED_VERSION__
           fi
 
+          # Read-only smoke test on releases that change the Atom reader.
+          # No database connection, no credentials or message bodies in the report.
+          if ! git diff --quiet "$PREVIOUS_HEAD" HEAD -- api/scripts/check-atom-s3.js api/src/atom-s3-reader.js api/src/atom-s3-client.js; then
+            echo "Checking latest Atom S3 deposit with the API identity"
+            timeout 120s node "$API/scripts/check-atom-s3.js" --status-only || echo "WARNING: Atom S3 check incomplete. Review the country status report before enabling ingestion."
+          fi
+
           echo "Final git status"
           git status --short --branch
 

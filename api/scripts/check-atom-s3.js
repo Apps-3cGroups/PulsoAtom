@@ -1,0 +1,26 @@
+// Solo lectura. Verifica la identidad del servicio antes de acceder al bucket.
+import dotenv from 'dotenv';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { probe } from '../src/atom-s3-reader.js';
+import { connectAtomS3, safeCode } from '../src/atom-s3-client.js';
+
+async function main() {
+  let source;
+  try {
+    const path = fileURLToPath(new URL('../.env', import.meta.url));
+    const env = dotenv.parse(readFileSync(path));
+    source = await connectAtomS3(env);
+    const limited = process.argv[2] === '--status-only';
+    const results = await probe(source, limited ? undefined : process.argv[2], { onError: safeCode });
+    const report = limited ? results.map(({ pais, estado }) => ({ pais, estado })) : results;
+    console.log(JSON.stringify({ identidadVerificada: true, report }, null, 2));
+    if (report.some((r) => r.estado !== 'LEIDO')) process.exitCode = 2;
+  } catch (error) {
+    console.error(error.code === 'ENOENT' ? 'FALTA_ENV_API' : safeCode(error));
+    process.exitCode = 1;
+  } finally {
+    source?.close();
+  }
+}
+void main();
