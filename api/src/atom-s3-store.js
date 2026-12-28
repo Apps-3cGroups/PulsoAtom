@@ -1,5 +1,5 @@
 import mysql from 'mysql2/promise';
-import { CutError, directory, digestCut, prepareCut } from './atom-s3-mapping.js';
+import { CutError, channelDirectory, directory, digestCut, prepareCut } from './atom-s3-mapping.js';
 
 export function atomTables(tables) {
   const names = { ...tables, batches: tables.batches || tables.documents.replace(/[^.]+$/, 'tblLotesIngesta') };
@@ -18,7 +18,7 @@ async function insertRows(db, sql, rows) {
   return result;
 }
 
-export async function mapCut(db, t, group, files, zone) {
+export async function mapCut(db, t, group, files, zone, aliases) {
   const country = await query(db, 'SELECT CodigoPais AS id FROM ' + t.countries + ' WHERE ISO_Code2=?', [
     group.country,
   ]);
@@ -30,7 +30,7 @@ export async function mapCut(db, t, group, files, zone) {
   );
   const cut = prepareCut(group, files, zone, {
     agent: directory(agents, ['Nombre']),
-    channel: directory(channels, ['Nombre', 'NombreOrigen']),
+    channel: channelDirectory(channels, group.country, aliases),
   });
   cut.code = country[0].id;
   return cut;
@@ -38,12 +38,21 @@ export async function mapCut(db, t, group, files, zone) {
 
 // Solo se leen identificadores y tiempos. La intersección se calcula por día local.
 export async function compareCut(db, t, cut) {
-  const stats = { ...cut.stats, nuevos: 0, anteriores: 0, conActividadEnCorte: 0, posteriores: 0, conflictos: 0 };
+  const stats = {
+    ...cut.stats,
+    nuevos: 0,
+    anteriores: 0,
+    conActividadEnCorte: 0,
+    posteriores: 0,
+    conflictos: 0,
+    canalCoincide: 0,
+    canalDifiere: 0,
+  };
   for (const batch of chunks(cut.rows)) {
     const existing = await query(
       db,
       `SELECT c.IdExternoAtom AS external,c.CodigoPais AS code,
-      c.FechaUltimaActividadUtc AS lastAt,d.Estado AS status,
+      c.FechaUltimaActividadUtc AS lastAt,d.Estado AS status,c.IdCanal AS channelId,
       EXISTS(SELECT 1 FROM ${t.events} e WHERE e.IdDocumento=d.IdDocumento
         AND e.FechaHoraUtc >= ? AND e.FechaHoraUtc < ?) AS active
       FROM ${t.conversations} c LEFT JOIN ${t.documents} d ON c.IdDocumentoVigente=d.IdDocumento
@@ -53,6 +62,15 @@ export async function compareCut(db, t, cut) {
     const byId = new Map(existing.map((r) => [r.external.toLowerCase(), r]));
     for (const row of batch) {
       const prev = byId.get(row.external.toLowerCase());
+      if (
+        prev?.code === cut.code &&
+        prev.external === row.external &&
+        row.channelId != null &&
+        prev.channelId != null
+      ) {
+        if (prev.channelId === row.channelId) stats.canalCoincide++;
+        else stats.canalDifiere++;
+      }
       if (!prev) stats.nuevos++;
       else if (prev.external !== row.external || prev.code !== cut.code || prev.status !== 'LISTO' || !prev.lastAt)
         stats.conflictos++;

@@ -39,7 +39,7 @@ export async function integrate({ date, selectedCountries, apply = false, source
         const zone = zones[group.country] || conversationTimezone({ country: group.country }).displayTimezone;
         db ??= await mysql.createConnection({ ...connection, ...writer });
         if (!apply) await db.query('SET SESSION TRANSACTION READ ONLY');
-        const cut = await mapCut(db, t, group, files, zone);
+        const cut = await mapCut(db, t, group, files, zone, env.ATOM_S3_CHANNEL_ALIASES);
         if (!apply)
           return {
             modo: 'comparacion',

@@ -121,7 +121,7 @@ test('Acepta Farmacias del Ahorro Honduras exclusivamente en la carpeta HN', asy
 });
 
 import { connectAtomS3, s3Options, safeCode } from '../src/atom-s3-client.js';
-import { clockFor, directory, prepareCut } from '../src/atom-s3-mapping.js';
+import { channelDirectory, clockFor, directory, prepareCut } from '../src/atom-s3-mapping.js';
 import { writerConfig } from '../src/atom-s3-run.js';
 import { compareCut, publishCut, atomTables } from '../src/atom-s3-store.js';
 const bucket = 'ejemplo-atom';
@@ -204,7 +204,15 @@ test('La comparación separa conflictos, hilos nuevos y coincidencias del mismo 
     },
   };
   const result = await compareCut(db, t, { rows, code: 70, start, end, stats: {} });
-  assert.deepEqual(result, { nuevos: 1, anteriores: 1, conActividadEnCorte: 1, posteriores: 1, conflictos: 1 });
+  assert.deepEqual(result, {
+    nuevos: 1,
+    anteriores: 1,
+    conActividadEnCorte: 1,
+    posteriores: 1,
+    conflictos: 1,
+    canalCoincide: 0,
+    canalDifiere: 0,
+  });
 });
 
 test('No escribe sobre cortes repetidos o corregidos y revierte el lote', async () => {
@@ -279,5 +287,26 @@ test('El cliente pagina las listas y rechaza objetos que cambiaron o llegaron tr
     assert.equal(cuts, 1);
   } finally {
     source.close();
+  }
+});
+
+test('Los alias de canal se aíslan por país y solo admiten canales activos sin contradicciones', () => {
+  const channels = [
+    { id: 1, Nombre: 'Canal A' },
+    { id: 2, Nombre: 'Canal B' },
+  ];
+  const config = JSON.stringify({ SV: { 'Otro nombre': 2 }, GT: { 'Otro nombre': 1 } });
+  assert.equal(channelDirectory(channels, 'SV', config)('  Otro  nombre'), 2);
+  assert.equal(channelDirectory(channels, 'GT', config)('Otro nombre'), 1);
+  assert.equal(channelDirectory(channels, 'HN', config)('Otro nombre'), null);
+  assert.equal(channelDirectory(channels, 'HN', config)('Canal A'), 1);
+  for (const invalid of [
+    '[',
+    'null',
+    '{"SV":{"Inactivo":3}}',
+    '{"SV":{"Canal A":2}}',
+    '{"SV":{"otro":2,"OTRO":1}}',
+  ]) {
+    assert.throws(() => channelDirectory(channels, 'SV', invalid), /ALIAS_DE_CANAL/);
   }
 });

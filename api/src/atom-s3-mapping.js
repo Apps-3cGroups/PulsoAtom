@@ -28,6 +28,31 @@ export function directory(rows, fields) {
   return (name) => index.get(normalizeName(name)) ?? null;
 }
 
+// Los alias se confirman por país. No inferir un canal por coincidencia parcial ni crear canales.
+export function channelDirectory(rows, country, config) {
+  const byName = directory(rows, ['Nombre', 'NombreOrigen']);
+  if (!config) return byName;
+  let aliases;
+  try {
+    aliases = JSON.parse(config);
+  } catch {
+    throw new CutError('ALIAS_DE_CANAL_INVALIDO');
+  }
+  const record = (value) => value && typeof value === 'object' && !Array.isArray(value);
+  if (!record(aliases) || Object.entries(aliases).some(([key, value]) => !/^[A-Z]{2}$/.test(key) || !record(value)))
+    throw new CutError('ALIAS_DE_CANAL_INVALIDO');
+  const ids = new Set(rows.map((r) => r.id));
+  const lookup = new Map();
+  for (const [name, id] of Object.entries(aliases[country] || {})) {
+    const key = normalizeName(name);
+    if (!key || !Number.isSafeInteger(id) || !ids.has(id)) throw new CutError('ALIAS_DE_CANAL_INVALIDO');
+    const previous = lookup.get(key) ?? byName(name);
+    if (previous != null && previous !== id) throw new CutError('ALIAS_DE_CANAL_CONTRADICTORIO');
+    lookup.set(key, id);
+  }
+  return (value) => lookup.get(normalizeName(value)) ?? byName(value);
+}
+
 export function prepareCut(group, files, zone, { agent, channel }) {
   const { start, end, toUtc } = clockFor(group.date, zone);
   if (!files.length || group.emptyFiles || !group.chats.size) throw new CutError('CORTE_VACIO');

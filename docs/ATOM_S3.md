@@ -31,6 +31,8 @@ El modo por defecto usa la conexión de lectura de Atom y establece la sesión M
 - `zonaConfirmada: false` indica una comparación provisional con la zona del país. Verificar la hora de origen con Atom y contrastar muestras con los eventos UTC de la base antes de escribir.
 - Revisar los contadores de autores y canales sin identificar, las conversaciones con más de un asesor y los casos ambiguos. Las coincidencias por nombre deben ser únicas en los directorios activos.
 
+Si el canal de Atom usa otro nombre, configurar `ATOM_S3_CHANNEL_ALIASES` con un objeto JSON por país, por ejemplo `{"SV":{"Canal de prueba":123}}`. Validar el ID en el catálogo activo y cotejar la equivalencia con el histórico. Los contadores `canalCoincide` y `canalDifiere` solo comparan hilos con canal conocido en ambos lados. Investigar diferencias antes de habilitar el país. Un alias contradictorio o inactivo interrumpe el corte. Estos alias no modifican el directorio ni la asignación del asesor.
+
 Los resultados se informan por país. El código de salida 0 indica que el comando terminó en todos los países seleccionados. El código 2 indica al menos un país con un archivo ausente, vacío, inválido o con error de integración. El código 1 indica un fallo general. En una importación verificar además `integracion.estado` por país.
 
 ## Piloto de escritura
