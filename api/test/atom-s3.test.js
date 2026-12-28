@@ -120,7 +120,7 @@ test('Acepta Farmacias del Ahorro Honduras exclusivamente en la carpeta HN', asy
   );
 });
 
-import { connectAtomS3, s3Options, safeCode } from '../src/atom-s3-client.js';
+import { connectAtomS3, diagnosticEnv, s3Options, safeCode } from '../src/atom-s3-client.js';
 import { channelDirectory, clockFor, directory, prepareCut } from '../src/atom-s3-mapping.js';
 import { writerConfig } from '../src/atom-s3-run.js';
 import { compareCut, publishCut, atomTables } from '../src/atom-s3-store.js';
@@ -309,4 +309,27 @@ test('Los alias de canal se aíslan por país y solo admiten canales activos sin
   ]) {
     assert.throws(() => channelDirectory(channels, 'SV', invalid), /ALIAS_DE_CANAL/);
   }
+});
+
+test('El diagnóstico acepta variables de ejecución, sin combinar dos pares de credenciales', () => {
+  const runtime = {
+    AWS_ACCESS_KEY_ID: 'id-proceso',
+    AWS_SECRET_ACCESS_KEY: 'valor-proceso',
+    AWS_SESSION_TOKEN: 'temporal',
+    OTRA: 'no leer',
+  };
+  const file = { ATOM_S3_BUCKET: 'prueba', AWS_ACCESS_KEY_ID: '', AWS_SECRET_ACCESS_KEY: '' };
+  const viaRuntime = diagnosticEnv(file, runtime);
+  assert.equal(viaRuntime.ATOM_S3_BUCKET, 'prueba');
+  assert.equal(viaRuntime.OTRA, undefined);
+  assert.equal(s3Options(viaRuntime).credentials.sessionToken, 'temporal');
+  assert.throws(
+    () => s3Options(diagnosticEnv({ ...file, AWS_ACCESS_KEY_ID: 'solo-id' }, runtime)),
+    /FALTAN_CREDENCIALES/,
+  );
+  const viaFile = diagnosticEnv(
+    { ...file, AWS_ACCESS_KEY_ID: 'id-archivo', AWS_SECRET_ACCESS_KEY: 'valor-archivo' },
+    runtime,
+  );
+  assert.deepEqual(s3Options(viaFile).credentials, { accessKeyId: 'id-archivo', secretAccessKey: 'valor-archivo' });
 });

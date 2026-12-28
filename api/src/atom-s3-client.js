@@ -2,16 +2,29 @@ import { Readable } from 'node:stream';
 import { S3Client, GetObjectCommand, paginateListObjectsV2 } from '@aws-sdk/client-s3';
 import { STSClient, GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 
+// El par y su token siempre provienen de una sola fuente. No recurrir al perfil AWS por defecto.
+export function diagnosticEnv(file = {}, runtime = process.env) {
+  const credentials = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN'];
+  const source = credentials.some((key) => file[key]?.trim()) ? file : runtime;
+  const result = {};
+  for (const key of credentials) result[key] = source[key];
+  for (const key of ['ATOM_S3_BUCKET', 'ATOM_S3_READER_ARN', 'ATOM_S3_REGION']) {
+    result[key] = file[key]?.trim() || runtime[key]?.trim();
+  }
+  return result;
+}
+
 export function s3Options(env) {
   const accessKeyId = env.AWS_ACCESS_KEY_ID?.trim();
   const secretAccessKey = env.AWS_SECRET_ACCESS_KEY?.trim();
+  const sessionToken = env.AWS_SESSION_TOKEN?.trim();
   if (!accessKeyId || !secretAccessKey) throw new Error('FALTAN_CREDENCIALES');
   if ((env.ATOM_S3_REGION || 'us-east-1') !== 'us-east-1') throw new Error('REGION_INCORRECTA');
   return {
     region: 'us-east-1',
     maxAttempts: 3,
     ignoreConfiguredEndpointUrls: true,
-    credentials: { accessKeyId, secretAccessKey },
+    credentials: { accessKeyId, secretAccessKey, ...(sessionToken ? { sessionToken } : {}) },
   };
 }
 

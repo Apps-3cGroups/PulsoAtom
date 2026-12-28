@@ -11,7 +11,7 @@ npm run check:atom-s3
 npm run check:atom-s3 -- 2026-12-22
 ```
 
-El comando lee el archivo en cada ejecución y comprueba la identidad con STS. Comprueba el propietario del bucket, pagina los listados y descarga los objetos en memoria con el ETag observado. Sin fecha usa el corte más reciente encontrado entre los países. La falta de un archivo se informa aunque exista un corte anterior. Validar siempre la fecha esperada para detectar una entrega regional retrasada.
+El diagnóstico lee el archivo en cada ejecución y comprueba la identidad con STS. Si el archivo no contiene credenciales, usa las variables `AWS_ACCESS_KEY_ID` y `AWS_SECRET_ACCESS_KEY` del proceso que ejecuta el diagnóstico. Si se utilizan credenciales temporales, incluir `AWS_SESSION_TOKEN` en la misma fuente. Un par incompleto detiene la prueba. Las variables privadas de otro proceso de PM2 no se heredan automáticamente. Comprueba el propietario del bucket, pagina los listados y descarga los objetos en memoria con el ETag observado. Sin fecha usa el corte más reciente encontrado entre los países. La falta de un archivo se informa aunque exista un corte anterior. Validar siempre la fecha esperada para detectar una entrega regional retrasada.
 
 El diagnóstico no abre MySQL. La opción `--status-only` limita la salida pública a la verificación de identidad y el estado por país. El despliegue limita el diagnóstico a dos minutos. Una advertencia requiere revisar el resultado antes de habilitar la carga. El estado de salud de la API es independiente de S3.
 
