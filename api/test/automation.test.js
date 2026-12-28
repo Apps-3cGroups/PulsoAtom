@@ -780,3 +780,33 @@ test('Gateway mantiene la cola separada y posterga sin agotar intentos durante u
   assert.deepEqual(writes, [['gateway_wait', 'deferred', 0, 0, row.tid, 'gateway_wait']]);
   assert.equal(f.calls.length, 2);
 });
+
+test('S3 espera el depósito y evalúa la muestra una sola vez con ambos modelos. El país vacío queda sin alerta', async t => {
+  const original = process.env.ATOM_S3_DAILY_FROM;
+  process.env.ATOM_S3_DAILY_FROM = '2026-12-29';
+  t.after(() => {
+    if (original == null) delete process.env.ATOM_S3_DAILY_FROM;
+    else process.env.ATOM_S3_DAILY_FROM = original;
+  });
+  const f = fixture();
+  let polls = 0;
+  f.store.readAutomationSource = async ({date}) => {
+    polls++;
+    assert.equal(date, '2026-12-28');
+    return { countries: f.countries, loads: [{country:'HN'}, {country:'PA',empty:true}],
+      conversations: (await f.store.read()).conversations.filter(c=>c.country==='HN') };
+  };
+  const tick = async time => {
+    const run = await runAutomationTick(f.store, f.registry, new Date('2026-12-29T'+time+':00-06:00'));
+    await run?.completion;
+  };
+  await tick('01:00');
+  assert.equal(polls,0);
+  await tick('07:03');
+  await tick('07:05');
+  const state = await f.store.read();
+  assert.equal(state.dailyAssignments.length,2);
+  assert.equal(f.calls.length,4);
+  for(const row of state.dailyAssignments) assert.deepEqual(f.calls.filter(c=>c.conversationId===row.conversationId).map(c=>c.id).sort(),modelIds);
+  assert.ok(!state.settings.automationRuntime.alerts?.some(a=>a.country==='PA'));
+});

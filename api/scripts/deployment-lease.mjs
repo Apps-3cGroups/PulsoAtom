@@ -97,8 +97,13 @@ export async function changeDeploymentLease(pool, request, { workers = inspectWo
     for (const table of ['evaluation_jobs', 'evaluation_tasks', 'evaluation_attempts']) {
       // Read only status, never transcripts or model output; no evaluation rows are written.
       const statuses = table === 'evaluation_jobs' ? "('running', 'pending', 'queued')" : "('running')";
-      const [counts] = await connection.query(`SELECT COUNT(*) AS running FROM ${table} WHERE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.status')) IN ${statuses}`);
+      // A queued automation has no active worker. countryCanRun checks maintenance
+      // under app_lock before claiming its next block. Keep all other guards.
+      const excludeDormant = request.betweenBlocks && table === 'evaluation_jobs'
+        ? " AND NOT (JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='queued' AND JSON_EXTRACT(payload,'$.automation.activityDate') IS NOT NULL)" : '';
+      const [counts] = await connection.query(`SELECT COUNT(*) AS running FROM ${table} WHERE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.status')) IN ${statuses}${excludeDormant}`);
       running[table] = Number(counts[0]?.running);
+      if (request.betweenBlocks && running[table] > 0) fail('DEPLOYMENT_EVALUATION_RUNNING');
       if (!Number.isSafeInteger(running[table]) || running[table] < 0) fail('DEPLOYMENT_STATUS_INVALID');
     }
     if (await workers()) fail('DEPLOYMENT_WORKER_RUNNING');
@@ -135,9 +140,11 @@ export async function waitForDeploymentLease(pool, request, { waitSeconds = 0, i
 }
 async function main(args) {
   if (args.length === 1 && args[0] === '--check-working-tree') return assertSafeWorkingTree();
+  const betweenBlocks = args[0] === '--between-blocks';
+  if (betweenBlocks) args = args.slice(1);
   if (![7, 9].includes(args.length) || !['--claim', '--release'].includes(args[0]) || args[1] !== '--id' || args[3] !== '--revision' || args[5] !== '--owner'
       || args.length === 9 && (args[0] !== '--claim' || args[7] !== '--wait-idle-seconds' || !/^(?:0|[1-9][0-9]{0,3})$/.test(args[8]) || Number(args[8]) > 2700)) fail('INVALID_DEPLOYMENT_ARGUMENTS');
-  const request = { operation: args[0].slice(2), id: args[2], revision: args[4], owner: args[6] };
+  const request = { betweenBlocks, operation: args[0].slice(2), id: args[2], revision: args[4], owner: args[6] };
   validateRequest(request);
   if (request.operation === 'release' && execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim() !== request.revision) fail('DEPLOYMENT_REVISION_CHANGED');
   if (!process.env.APP_DB_HOST || !process.env.APP_DB_USER || !process.env.APP_DB_NAME || process.env.DEMO_MODE === 'true') fail('DEPLOYMENT_DATABASE_REQUIRED');
@@ -147,7 +154,7 @@ async function main(args) {
     user: process.env.APP_DB_USER, password: process.env.APP_DB_PASSWORD || '', database: process.env.APP_DB_NAME,
     charset: 'utf8mb4', timezone: 'Z', connectionLimit: 1, connectTimeout: 5000, compress: true,
     ...(process.env.APP_DB_SSL === 'true' ? { ssl: { rejectUnauthorized: true } } : {}) });
-  try { return await waitForDeploymentLease(pool, request, { waitSeconds: args.length === 9 ? Number(args[8]) : 0, report: value => console.log(JSON.stringify(value)) }); } finally { await pool.end(); }
+  try { return await waitForDeploymentLease(pool, request, { intervalMs: betweenBlocks ? 3000 : 30000, waitSeconds: args.length === 9 ? Number(args[8]) : 0, report: value => console.log(JSON.stringify(value)) }); } finally { await pool.end(); }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2))
   .then(result => console.log(JSON.stringify(result)))
