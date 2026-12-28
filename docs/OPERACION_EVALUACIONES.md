@@ -83,3 +83,21 @@ SELECT state, reason, COUNT(*) AS total, MAX(finished_at) AS ultimo_cierre_utc
 FROM clef_recovery_queue
 GROUP BY state, reason;
 ```
+
+## Recuperación tras la incidencia del Gateway de diciembre de 2026
+
+La selección `gateway-20261228` abarca las jornadas de actividad del 23 al 27 de diciembre, evaluadas del 24 al 28. En la misma cola de recuperación, el estado inicial `gateway_wait` permite preparar las referencias sin que las consuma la versión anterior. Cada referencia corresponde a una tarea parcial de Clef o Gemma con error transitorio o respuesta inválida. La cola no selecciona conversaciones nuevas por sí sola.
+
+El servidor usa la misma ventana y las mismas comprobaciones de prioridad que para Clef. Procesa un modelo por turno y solicita únicamente las variables sin resultado. Si los dos modelos fallaron, guarda la primera recuperación válida y espera a la segunda para considerar completo el par. Conserva los intentos anteriores. Si cambió la conversación, el contexto o la asignación, deriva la tarea a revisión.
+
+Para consultar el avance por modelo sin mezclar la recuperación anterior
+
+```sql
+SELECT selection->>'$.model' AS modelo, state, reason,
+       COUNT(*) AS tareas, COUNT(DISTINCT selection->>'$.cid') AS conversaciones
+FROM clef_recovery_queue
+WHERE selection->>'$.incident' = 'gateway-20261228'
+GROUP BY 1, 2, 3;
+```
+
+Una conversación puede tener dos tareas. Para obtener el total de conversaciones, usar el recuento distinto de identificadores de toda la selección.

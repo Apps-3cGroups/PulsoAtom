@@ -496,8 +496,8 @@ export class MysqlStore {
       if (draft.clefRecoveryDone) {
         const [receipt] = await connection.execute(`UPDATE clef_recovery_queue
           SET state='completed', reason=NULL, attempts=attempts+1, finished_at=UTC_TIMESTAMP(3)
-          WHERE task_id=? AND state='waiting'`, [draft.clefRecoveryDone]);
-        if (receipt.affectedRows !== 1) throw new Error('La tarea de Clef ya no está pendiente.');
+          WHERE task_id=? AND state=?`, [draft.clefRecoveryDone, draft.clefRecoveryState]);
+        if (receipt.affectedRows !== 1) throw new Error('La tarea de recuperación ya no está pendiente.');
       }
       if (draft.fapAutomaticChecks?.length) await this.fapShortagePilot.enqueueAutomatic(connection, draft.fapAutomaticChecks);
       if (draft.productConfusionAutomaticChecks?.length) await this.productConfusionVerifications.enqueue(connection, draft.productConfusionAutomaticChecks);

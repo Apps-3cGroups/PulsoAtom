@@ -1,4 +1,4 @@
-import { recoverOne, idleForRecovery } from '../src/clef-recovery.js';
+import { recoverOne, idleForRecovery, runRecovery } from '../src/clef-recovery.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AtomHistoryStore } from '../src/store.js';
@@ -684,4 +684,99 @@ test('el retroactivo revierte la publicación si el producto continúa incomplet
   f.calls.length = 0;
   await assert.rejects(f.run(), /incomplete/);
   assert.deepEqual(await f.store.read(), before);
+});
+
+async function outageFixture(failing = modelIds) {
+  const f = fixture(call => {
+    if (f.calls.length <= 2 && failing.includes(call.id)) throw new AppError(503, 'Gateway HTTP 500', 'AI_TRANSIENT');
+  }, 'gateway');
+  await f.store.transaction(s => {
+    const seed = createState(false);
+    const code = seed.catalog.find(v => v.active && v.method === 'Código');
+    s.catalog.push(code);
+    s.catalogVersions.push(...seed.catalogVersions.filter(v => v.itemId === code.id));
+    s.settings.automation.retries = 0;
+    s.settings.automation.countries.forEach(c => { c.enabled = c.code === 'HN'; c.dailyLimit = 1; });
+  });
+  await f.tick();
+  const now = new Date('2026-12-28T19:00:00Z');
+  const rows = await f.store.transaction(s => {
+    const day = '2026-12-24';
+    s.jobs[0].automation.activityDate = s.dailyAssignments[0].activityDate = day;
+    Object.assign(s.settings.automationRuntime, { activityDate: '2026-12-27', availability: { HN: 0 }, lastSuccessfulDetectionAt: now.toISOString() });
+    return s.tasks.filter(t => failing.includes(t.profile.id)).map(t => {
+      assert.equal(t.status, 'partial');
+      return { incident: 'gateway-20261228', model: t.profile.id, tid: t.id, country: 'HN', day, job: t.jobId,
+        cid: t.conversationId, peerId: s.tasks.find(v => v.id !== t.id).id, error: t.error.code,
+        oldId: t.evaluationId, sourceVersion: s.dailyAssignments[0].sourceVersion, sourceHash: t.context.sourceHash,
+        profileHash: t.profile.configurationHash, round: t.round };
+    });
+  });
+  f.store.reader = { ingestionBusy: async () => false, read: options => f.store.readWithConversations(options) };
+  f.store.readAutomationState = f.store.read;
+  f.store.evaluationWorker = () => f.store;
+  return { ...f, rows, recover: row => recoverOne(f.store, f.registry, row, refreshAutomationJob, () => now) };
+}
+
+test('Gateway recupera ambos resultados en turnos distintos y conserva sus parciales originales', async () => {
+  const f = await outageFixture();
+  const initial = await f.store.read();
+  await f.recover(f.rows[0]);
+  const first = await f.store.read();
+  assert.equal(first.jobs[0].status, 'partial');
+  assert.equal(first.clefRecoveryState, 'gateway_wait');
+  assert.deepEqual(first.tasks[1], initial.tasks[1]);
+  await assert.rejects(f.recover(f.rows[0]), /not_current/);
+  await f.recover(f.rows[1]);
+  const done = await f.store.read();
+  assert.equal(done.jobs[0].status, 'completed');
+  assert.deepEqual(done.evaluations.slice(0, 2), initial.evaluations);
+  assert.deepEqual(done.dailyAssignments, initial.dailyAssignments);
+  assert.deepEqual(done.tasks[0], first.tasks[0]);
+  assert.equal(f.calls.length, 4);
+  assert.equal(done.tasks.every(t => t.status === 'completed'), true);
+});
+
+for (const id of modelIds) test('Gateway conserva el modelo completo cuando solo falló ' + id, async () => {
+  const f = await outageFixture([id]);
+  const before = await f.store.read();
+  await f.recover(f.rows[0]);
+  const after = await f.store.read();
+  assert.equal(f.calls.length, 3);
+  assert.equal(f.calls.at(-1).id, id);
+  assert.deepEqual(after.tasks.find(t => t.profile.id !== id), before.tasks.find(t => t.profile.id !== id));
+  assert.equal(after.jobs[0].status, 'completed');
+});
+
+test('Gateway no consume cupo diario ni llama al modelo para selecciones fuera del alcance', async () => {
+  const f = await outageFixture();
+  const row = f.rows[0];
+  for (const change of [{ incident: 'otro' }, { model: 'otro' }, { peerId: row.tid }, { oldId: 'otro' }, { error: 'otro' }]) {
+    await assert.rejects(f.recover({ ...row, ...change }), /not_current/);
+  }
+  await f.store.transaction(s => s.jobs.push({ id: 'diario', status: 'retry_wait' }));
+  await assert.rejects(f.recover(row));
+  assert.equal(f.calls.length, 2);
+});
+
+test('Gateway mantiene la cola separada y posterga sin agotar intentos durante una carga', async () => {
+  const f = await outageFixture();
+  const [row] = f.rows;
+  const writes = [];
+  let released = false;
+  f.store.base = { pool: { getConnection: async () => ({
+    query: async sql => {
+      if (sql.includes('GET_LOCK')) return [[{ acquired: 1 }]];
+      if (sql.includes('RELEASE_LOCK')) return [[]];
+      assert.match(sql, /gateway_wait/);
+      return [[{ task_id: row.tid, selection: JSON.stringify(row), attempts: 2, state: 'gateway_wait' }]];
+    },
+    execute: async (sql, args) => { writes.push(args); },
+    release: () => { released = true; },
+  }) } };
+  f.store.reader.ingestionBusy = async () => true;
+  await runRecovery(f.store, f.registry, refreshAutomationJob);
+  assert.equal(released, true);
+  assert.deepEqual(writes, [['gateway_wait', 'deferred', 0, 0, row.tid, 'gateway_wait']]);
+  assert.equal(f.calls.length, 2);
 });
