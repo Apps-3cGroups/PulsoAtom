@@ -170,7 +170,13 @@ jobs:
           MONITOR_BACKUP=""
           TARGET_SHA="__TARGET_SHA__"
 
+          S3_LEASE=""
+          lease() {
+            node --env-file="$API/.env" "$API/scripts/deployment-lease.mjs" --between-blocks "$1" --id "$S3_LEASE" --revision "$TARGET_SHA" --owner "github:__RUN_ID__:__RUN_ATTEMPT__" "${@:2}"
+          }
+
           cleanup() {
+            if [ -n "$S3_LEASE" ]; then lease --release || echo "ERROR: Review deployment maintenance."; fi
           if [ -n "${MONITOR_BACKUP:-}" ] && [ -d "$MONITOR_BACKUP/monitor-evaluaciones" ]; then
               mkdir -p "$WEB/dist"
               cp -a "$MONITOR_BACKUP/monitor-evaluaciones" "$WEB/dist/"
@@ -259,6 +265,14 @@ jobs:
           fi
           unset customer_key
 
+          S3_CHANGED=false
+          if ! git diff --quiet "$PREVIOUS_HEAD" HEAD -- api/scripts/atom-s3-daily.js api/src/atom-s3-*.js; then
+            S3_CHANGED=true
+            echo "Waiting for a safe interval between evaluation blocks"
+            S3_LEASE="deployment:$(node -p 'require("node:crypto").randomUUID()')"
+            if ! lease --claim --wait-idle-seconds 2700; then S3_LEASE=""; fail "Could not secure evaluation window"; fi
+          fi
+
           if [ "$API_DEPLOY_REQUIRED" = true ]; then
             if [ "$PREVIOUS_HEAD" != "$(git rev-parse HEAD)" ] && [ -d "$API/node_modules" ] && git diff --quiet "$PREVIOUS_HEAD" HEAD -- api/package.json api/package-lock.json; then
               echo "API dependencies unchanged: preserving the existing dependencies directory."
@@ -297,6 +311,10 @@ jobs:
             curl --fail --silent --show-error --retry 90 --retry-delay 2 --retry-max-time 200 --retry-connrefused --max-time 15 http://127.0.0.1:4001/pulsoAtom/api/health
             printf '\n'
 
+            if [ -n "$S3_LEASE" ]; then
+              lease --release
+              S3_LEASE=""
+            fi
             echo "Applying online navigation indexes after API startup"
             npm run db:migrate --prefix "$API"
           else
@@ -314,11 +332,10 @@ jobs:
             node "$API/scripts/schedule-automation-start.js" --starts-at=__AUTOMATION_START__ --cancel-before=__AUTOMATION_CANCEL_BEFORE__ --expected-version=__AUTOMATION_EXPECTED_VERSION__
           fi
 
-          # Read-only smoke test on releases that change the Atom reader.
-          # No database connection, no credentials or message bodies in the report.
-          if ! git diff --quiet "$PREVIOUS_HEAD" HEAD -- api/scripts/check-atom-s3.js api/src/atom-s3-reader.js api/src/atom-s3-client.js; then
-            echo "Checking latest Atom S3 deposit with the API identity"
-            timeout 120s node "$API/scripts/check-atom-s3.js" --status-only || echo "WARNING: Atom S3 check incomplete. Review the country status report before enabling ingestion."
+          if [ "$S3_CHANGED" = true ]; then
+            echo "Checking daily worker, API identity, Atom database and previous delivery (read only)"
+            pm2 jlist | node -e 'let data=""; process.stdin.on("data",d=>data+=d).on("end",()=>{const apps=JSON.parse(data); const active=apps.filter(a=>["pulso-atom-s3","pulso-atom-api"].includes(a.name)&&a.pm2_env.status==="online"&&a.pm2_env.ATOM_S3_DAILY_FROM);if(new Set(active.map(a=>a.name)).size!==2||new Set(active.map(a=>a.pm2_env.ATOM_S3_DAILY_FROM)).size!==1) process.exit(1); console.log("Atom S3 ready from",active[0].pm2_env.ATOM_S3_DAILY_FROM);})'
+            timeout 240s node "$API/scripts/atom-s3-daily.js" --check
           fi
 
           echo "Final git status"
@@ -338,6 +355,8 @@ jobs:
               Replace('__PM2_API_APP__', $env:PM2_API_APP).
               Replace('__PM2_WEB_APP__', $env:PM2_WEB_APP).
               Replace('__TARGET_SHA__', $env:GITHUB_SHA).
+              Replace('__RUN_ID__', $env:GITHUB_RUN_ID).
+              Replace('__RUN_ATTEMPT__', $env:GITHUB_RUN_ATTEMPT).
               Replace('__AUTOMATION_START__', [string]$env:AUTOMATION_START).
               Replace('__AUTOMATION_CANCEL_BEFORE__', [string]$env:AUTOMATION_CANCEL_BEFORE).
               Replace('__AUTOMATION_EXPECTED_VERSION__', [string]$env:AUTOMATION_EXPECTED_VERSION)

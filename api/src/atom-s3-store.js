@@ -1,3 +1,4 @@
+import { lotKey } from './atom-s3-calendar.js';
 import mysql from 'mysql2/promise';
 import { CutError, channelDirectory, directory, digestCut, prepareCut } from './atom-s3-mapping.js';
 
@@ -83,20 +84,39 @@ export async function compareCut(db, t, cut) {
   return stats;
 }
 
+// La clave externa es única incluso entre países. No cambiar conversaciones previas.
+export async function selectNew(db, t, cut) {
+  const known = new Set();
+  for (const batch of chunks(cut.rows)) {
+    const found = await query(
+      db,
+      'SELECT IdExternoAtom AS external FROM ' + t.conversations + ' WHERE IdExternoAtom IN (?)',
+      [batch.map((r) => r.external)],
+    );
+    for (const r of found) known.add(r.external.toLowerCase());
+  }
+  const rows = cut.rows.filter((r) => !known.has(r.external.toLowerCase()));
+  return { ...cut, rows, omitidas: cut.rows.length - rows.length };
+}
+
 // Una transacción por país y día. El índice único IdExternoN8n protege contra carreras.
 // Una segunda entrega distinta requiere conciliación. No reemplazar un documento a ciegas.
 export async function publishCut(db, t, cut, bucket) {
   if (cut.stats.ambiguas) throw new CutError('EVENTOS_AMBIGUOS');
-  if (cut.files.length !== 1) throw new CutError('CONFIRMAR_PARTES');
+  if (cut.rows) cut = await selectNew(db, t, cut);
   const file = cut.files[0],
     name = file.Key.split('/').pop();
-  const key = 'ATOM-S3:' + cut.country + ':' + cut.date;
+  const key = lotKey(cut.country, cut.date);
   const meta = JSON.stringify({
     origen: 'atom-s3',
     codigoPais: cut.code,
     corte: cut.date,
     huella: cut.fingerprint,
     archivo: file.Key,
+    partes: cut.files.map((f) => ({ key: f.Key, etag: f.ETag })),
+    archivoVacio: Boolean(cut.vacio),
+    existentes: cut.omitidas,
+    enRevision: cut.enRevision || 0,
     etag: file.ETag,
   });
   await db.beginTransaction();
@@ -120,7 +140,7 @@ export async function publishCut(db, t, cut, bucket) {
       VALUES (?,'PROCESANDO',UTC_TIMESTAMP(3),?,?)`,
       [key, cut.rows.length, meta],
     );
-    let continuations = 0;
+
     for (const batch of chunks(cut.rows, 100)) {
       const ids = batch.map((r) => r.external);
       const lock = async () =>
@@ -131,59 +151,38 @@ export async function publishCut(db, t, cut, bucket) {
         FROM ${t.conversations} WHERE IdExternoAtom IN (?) ORDER BY IdExternoAtom FOR UPDATE`,
           [ids],
         );
-      const current = await lock();
-      const existing = new Map(current.map((r) => [r.external, r]));
-      const fresh = batch.filter((r) => !existing.has(r.external));
-      if (fresh.length)
-        await insertRows(
-          db,
-          `INSERT INTO ${t.conversations}
+      if ((await lock()).length) throw new CutError('REINTENTAR_CONCURRENCIA');
+      await insertRows(
+        db,
+        `INSERT INTO ${t.conversations}
         (IdExternoAtom,CodigoPais,ClienteNombre,IdCanal,FechaInicioUtc,FechaUltimaActividadUtc,MetadatosJson)`,
-          fresh.map((r) => [
-            r.external,
-            cut.code,
-            r.client,
-            r.channelId,
-            r.events[0][1],
-            r.events.at(-1)[1],
-            JSON.stringify({ origen: 'atom-s3' }),
-          ]),
-        );
+        batch.map((r) => [
+          r.external,
+          cut.code,
+          r.client,
+          r.channelId,
+          r.events[0][1],
+          r.events.at(-1)[1],
+          JSON.stringify({ origen: 'atom-s3' }),
+        ]),
+      );
       const byId = new Map((await lock()).map((r) => [r.external, r]));
       const docs = [];
       for (const row of batch) {
         const r = byId.get(row.external);
         if (!r || r.code !== cut.code) throw new CutError('CONFLICTO_DE_PAIS');
-        let version = 1,
-          priorRows = 0,
-          previousHash = null;
-        if (existing.has(r.external)) {
-          if (!r.doc || !r.lastAt || r.closed || r.lastAt >= cut.start) throw new CutError('REVISAR_SOLAPAMIENTO');
-          const [old] = await query(
-            db,
-            `SELECT VersionNumero,Sha256,NumeroFilas,Estado,
-            (SELECT MAX(FechaHoraUtc) FROM ${t.events} WHERE IdDocumento=d.IdDocumento) AS lastEvent
-            FROM ${t.documents} d WHERE IdDocumento=? AND IdConversacion=? FOR UPDATE`,
-            [r.doc, r.id],
-          );
-          if (!old || old.Estado !== 'LISTO' || !old.lastEvent || old.lastEvent >= cut.start)
-            throw new CutError('REVISAR_DOCUMENTO');
-          version = Number(old.VersionNumero) + 1;
-          priorRows = Number(old.NumeroFilas);
-          previousHash = old.Sha256;
-          continuations++;
-        }
+        if (r.doc) throw new CutError('REINTENTAR_CONCURRENCIA');
         docs.push([
           lot.insertId,
           r.id,
-          version,
+          1,
           bucket,
           file.Key,
           name,
           'application/x-ndjson',
           file.Size,
-          digestCut([previousHash, row.hash, cut.zone]),
-          priorRows + row.events.length,
+          digestCut([row.hash, cut.zone]),
+          row.events.length,
           cut.zone,
           'LISTO',
           JSON.stringify({ origen: 'atom-s3', corte: cut.date, anterior: r.doc, etag: file.ETag }),
@@ -209,17 +208,6 @@ export async function publishCut(db, t, cut, bucket) {
           version = versions.get(r.id);
         if (!version) throw new CutError('FALTA_DOCUMENTO');
         let n = 0;
-        if (r.doc) {
-          const history = await query(
-            db,
-            `INSERT INTO ${t.events}
-            (IdDocumento,NumeroFila,FechaHoraOriginal,FechaHoraUtc,DeOrigen,ParaOrigen,TipoOrigen,Texto,Direccion,RolEmisor,IdAsesor,MetadatosJson)
-            SELECT ?,ROW_NUMBER() OVER (ORDER BY FechaHoraUtc,NumeroFila),FechaHoraOriginal,FechaHoraUtc,DeOrigen,ParaOrigen,
-              TipoOrigen,Texto,Direccion,RolEmisor,IdAsesor,MetadatosJson FROM ${t.events} WHERE IdDocumento=?`,
-            [version.doc, r.doc],
-          );
-          n = history.affectedRows;
-        }
         for (const event of row.events) pending.push([version.doc, ++n, ...event]);
         if (n !== Number(version.total)) throw new CutError('CONTEO_INCONSISTENTE');
       }
@@ -251,7 +239,7 @@ export async function publishCut(db, t, cut, bucket) {
         JOIN ${t.documents} d ON d.IdConversacion=c.IdConversacion AND d.IdLoteIngesta=?
         SET c.IdDocumentoVigente=d.IdDocumento,
             c.FechaUltimaActividadUtc=(SELECT MAX(e.FechaHoraUtc) FROM ${t.events} e WHERE e.IdDocumento=d.IdDocumento)
-        WHERE c.IdConversacion IN (?)`,
+        WHERE c.IdDocumentoVigente IS NULL AND c.IdConversacion IN (?)`,
         [lot.insertId, docs.map((d) => d[1])],
       );
       if (updated.affectedRows !== batch.length) throw new CutError('VIGENCIAS_INCOMPLETAS');
@@ -263,7 +251,7 @@ export async function publishCut(db, t, cut, bucket) {
       [cut.rows.length, lot.insertId],
     );
     await db.commit();
-    return { estado: 'LISTO', guardadas: cut.rows.length, continuaciones: continuations };
+    return { estado: 'LISTO', guardadas: cut.rows.length, existentes: cut.omitidas, enRevision: cut.enRevision || 0 };
   } catch (error) {
     await db.rollback();
     throw error;

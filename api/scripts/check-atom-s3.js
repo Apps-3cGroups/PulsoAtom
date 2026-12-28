@@ -21,7 +21,7 @@ async function main() {
     const results = await probe(source, limited ? undefined : process.argv[2], { onError: safeCode });
     const report = limited ? results.map(({ pais, estado }) => ({ pais, estado })) : results;
     console.log(JSON.stringify({ identidadVerificada: true, report }, null, 2));
-    if (report.some((r) => r.estado !== 'LEIDO')) process.exitCode = 2;
+    if (report.some((r) => !['LEIDO', 'ARCHIVO_VACIO'].includes(r.estado))) process.exitCode = 2;
   } catch (error) {
     console.error(error.code === 'EACCES' ? 'ENV_API_NO_LEGIBLE' : safeCode(error));
     process.exitCode = 1;

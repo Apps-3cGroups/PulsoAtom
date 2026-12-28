@@ -26,7 +26,8 @@ function database({ maintenance = null, jobs = [], tasks = [], attempts = [] } =
         assert.equal(locked, true, 'status must be read under app_lock');
         const key = sql.includes('evaluation_jobs') ? 'jobs' : sql.includes('evaluation_tasks') ? 'tasks' : 'attempts';
         const statuses = key === 'jobs' ? ['running', 'pending', 'queued'] : ['running'];
-        return [[{ running: draft[key].filter(row => statuses.includes(row.status)).length }]];
+        return [[{ running: draft[key].filter(row => statuses.includes(row.status)
+          && !(sql.includes('$.automation.activityDate') && row.status === 'queued' && row.automation?.activityDate)).length }]];
       },
       async execute(sql, args) {
         assert.equal(locked, true); log.push(sql);
@@ -138,7 +139,10 @@ test('the deployment shell is valid and keeps its health checks without invoking
   const script = workflow.match(/\$remoteScript = @'\n([\s\S]*?)\n {10}'@/)?.[1];
   assert.ok(script);
   assert.match(workflow, /timeout-minutes: 60/);
-  assert.doesNotMatch(script, /git pull|deployment-lease\.mjs|--claim --id|--release --id/);
+  assert.doesNotMatch(script, /git pull|--claim --id|--release --id/);
+  assert.match(script, /--between-blocks/);
+  assert.ok(script.indexOf('lease --claim') < script.indexOf('npm ci'));
+  assert.match(script, /pm2 startOrReload[\s\S]+lease --release[\s\S]+atom-s3-daily\.js" --check/);
   const restart = script.indexOf('pm2 startOrReload');
   const health = script.indexOf('Waiting for API startup and its initialization transaction');
   const onlineIndexes = script.indexOf('Applying online navigation indexes after API startup');
@@ -185,4 +189,17 @@ test('process inspection detects live copied workers, excluding zombies and disa
     }
     assert.equal(await inspectWorkers({ proc, uid: process.getuid(), ownPid: 0 }), 1);
   } finally { await rm(proc, { recursive: true, force: true }); }
+});
+
+test('S3 rollout waits for running work and preserves queued automated blocks', async () => {
+  const queued = {status:'queued',automation:{activityDate:'2026-12-27'}};
+  const guard = {...request,betweenBlocks:true};
+  const db = database({jobs:[queued]});
+  await changeDeploymentLease(db.pool, guard, dependencies);
+  await changeDeploymentLease(db.pool, {...guard,operation:'release'}, dependencies);
+  assert.deepEqual(db.state.jobs,[queued]);
+  assert.equal(db.state.settings.evaluationMaintenance,null);
+  for(const jobs of [[{status:'queued'}],[{...queued,status:'running'}]]) {
+    await assert.rejects(changeDeploymentLease(database({jobs}).pool, guard, dependencies), {code:'DEPLOYMENT_EVALUATION_RUNNING'});
+  }
 });

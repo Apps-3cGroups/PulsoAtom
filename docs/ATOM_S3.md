@@ -1,50 +1,22 @@
-# Lectura e importación de archivos de Atom
+# Carga diaria de conversaciones de Atom
 
-El conector se ejecuta en el servidor, desde el directorio `api`. El despliegue verifica el acceso si cambió el lector. La importación permanece desactivada hasta ejecutar el comando de escritura. La integración no sustituye el proceso anterior por sí sola.
+## Operación
 
-## Validar la conexión
+PM2 mantiene el proceso pulso-atom-s3 en el servidor y la API conserva su programador de evaluaciones. Ambos leen ATOM_S3_DAILY_FROM del archivo ecosystem.config.js. El primer día de operación es el 29 de diciembre de 2026, para los mensajes del 28. La fecha de inicio corresponde al día del depósito en Honduras.
 
-Configurar en el archivo privado `api/.env` las credenciales del lector, `ATOM_S3_BUCKET`, `ATOM_S3_READER_ARN` y la región `ATOM_S3_REGION=us-east-1`. El lector solo requiere listar las ocho carpetas específicas y leer sus archivos de mensajes. Conservar el archivo fuera de Git y bajo el usuario del servicio.
+1. Desde las 07:03 de Honduras, el proceso busca exclusivamente el corte del día anterior en las ocho carpetas. El margen es de tres minutos después del depósito previsto. Si el servidor reinicia, el proceso vuelve a comprobar la jornada en curso.
+2. Comprueba la identidad de lectura y el propietario del bucket. Verifica nombres de archivo, partes consecutivas desde cero, tamaño, ETag, compañía, país, fecha y mensajes. Agrupa los bloques por identificador de conversación y conserva los mensajes sin texto. Los tiempos se interpretan en la zona del país. Para México se usa la capital salvo configuración explícita.
+3. Un archivo de cero bytes, espacios, [] o {} genera un lote LISTO de cero documentos. Un objeto ausente, un archivo inválido o una entrega con partes inconsistentes se vuelve a consultar cada tres minutos hasta terminar la jornada. Los otros países pueden continuar. El proceso nunca selecciona otro día para sustituir el depósito.
+4. Los identificadores existentes se omiten por completo, incluso cuando aparecen en otro país o tienen mensajes nuevos. Los conflictos entre archivos o de remitente quedan fuera de la publicación y se cuentan en enRevision. Si todos los registros son ambiguos, se reintenta el país. Se conservan los autores identificables de cada mensaje. El JSON no garantiza asesor asignado ni cierre. Un canal sin coincidencia queda sin asignar.
+5. Cada país se guarda en una transacción con clave única por país y corte. Antes de confirmar se comprueban cantidades, horas y documentos vigentes. La exclusión mutua de MySQL, la comprobación de claves y el índice único protegen frente a reintentos concurrentes. Se conserva la primera publicación confirmada. Una corrección posterior de Atom requiere revisión independiente.
+6. En el siguiente sondeo de la API, solo entran en la selección del día los documentos vigentes con texto de lotes S3 terminados. El programador respeta las pausas, cupos y modelos configurados en Pulso. Los lotes vacíos no disparan evaluaciones ni alertas de ausencia. Los países que llegan más tarde se incorporan al quedar listos.
 
-```sh
-npm run check:atom-s3
-npm run check:atom-s3 -- 2026-12-22
-```
+## Configuración y diagnóstico
 
-El diagnóstico lee el archivo en cada ejecución y comprueba la identidad con STS. Si el archivo no contiene credenciales, usa las variables `AWS_ACCESS_KEY_ID` y `AWS_SECRET_ACCESS_KEY` del proceso que ejecuta el diagnóstico. Si se utilizan credenciales temporales, incluir `AWS_SESSION_TOKEN` en la misma fuente. Un par incompleto detiene la prueba. Las variables privadas de otro proceso de PM2 no se heredan automáticamente. Comprueba el propietario del bucket, pagina los listados y descarga los objetos en memoria con el ETag observado. Sin fecha usa el corte más reciente encontrado entre los países. La falta de un archivo se informa aunque exista un corte anterior. Validar siempre la fecha esperada para detectar una entrega regional retrasada.
+Las credenciales se mantienen en el archivo privado de la API. Configurar AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, ATOM_S3_REGION, ATOM_S3_BUCKET y ATOM_S3_READER_ARN. El acceso a S3 se limita a listar y leer el prefijo de conversaciones. La identidad de MySQL del proceso diario se toma de ATOM_S3_WRITER_USER y ATOM_S3_WRITER_PASSWORD si se definen ambos. En su ausencia utiliza la conexión de Atom de la API. Requiere lectura de catálogos, lotes, conversaciones, documentos y eventos, inserción en estas últimas cuatro tablas y actualización de las referencias de las conversaciones nuevas y el estado de los lotes.
 
-El diagnóstico no abre MySQL. La opción `--status-only` limita la salida pública a la verificación de identidad y el estado por país. El despliegue limita el diagnóstico a dos minutos. Una advertencia requiere revisar el resultado antes de habilitar la carga. El estado de salud de la API es independiente de S3.
+Las zonas de origen y los alias de canal opcionales se definen en ATOM_S3_SOURCE_ZONES y ATOM_S3_CHANNEL_ALIASES. Los alias deben corresponder a un único canal activo y estar separados por país.
 
-## Comparar con el histórico
+Desde api, ejecutar `node scripts/atom-s3-daily.js --check` para comprobar la lectura y el mapeo del corte anterior sin insertar datos. El resultado contiene solo país, estado y motivo técnico. Para el diagnóstico de S3 sin base de datos se puede usar `npm run check:atom-s3 -- --status-only`. El comando manual `npm run import:atom-s3 -- --date AAAA-MM-DD` realiza una comparación de solo lectura. Su opción de escritura requiere habilitación independiente de países, zonas y usuario dedicado.
 
-```sh
-npm run import:atom-s3 -- --date 2026-12-22
-npm run import:atom-s3 -- --date 2026-12-22 --countries SV,CR
-```
-
-El modo por defecto usa la conexión de lectura de Atom y establece la sesión MySQL en solo lectura. Cada hilo se identifica por el enlace de Atom. Los identificadores de bloque permiten detectar repeticiones. Los eventos se ordenan por hora y se conservan los que carecen de texto. El autor de un mensaje no determina la asignación actual del asesor ni el cierre de la conversación.
-
-- `nuevos` indica hilos sin coincidencia por ID en la base consultada.
-- `conActividadEnCorte` significa que el documento vigente contiene actividad durante el día. Puede haber diferencias de contenido.
-- `anteriores` y `posteriores` clasifican la última actividad de los demás hilos.
-- `conflictos` incluye discrepancias de país, identificador o documento vigente.
-- `zonaConfirmada: false` indica una comparación provisional con la zona del país. Verificar la hora de origen con Atom y contrastar muestras con los eventos UTC de la base antes de escribir.
-- Revisar los contadores de autores y canales sin identificar, las conversaciones con más de un asesor y los casos ambiguos. Las coincidencias por nombre deben ser únicas en los directorios activos.
-
-Si el canal de Atom usa otro nombre, configurar `ATOM_S3_CHANNEL_ALIASES` con un objeto JSON por país, por ejemplo `{"SV":{"Canal de prueba":123}}`. Validar el ID en el catálogo activo y cotejar la equivalencia con el histórico. Los contadores `canalCoincide` y `canalDifiere` solo comparan hilos con canal conocido en ambos lados. Investigar diferencias antes de habilitar el país. Un alias contradictorio o inactivo interrumpe el corte. Estos alias no modifican el directorio ni la asignación del asesor.
-
-Los resultados se informan por país. El código de salida 0 indica que el comando terminó en todos los países seleccionados. El código 2 indica al menos un país con un archivo ausente, vacío, inválido o con error de integración. El código 1 indica un fallo general. En una importación verificar además `integracion.estado` por país.
-
-## Piloto de escritura
-
-Ensayar primero en una base aislada compatible con la estructura de Atom. Verificar el índice único de lote en `IdExternoN8n`, las claves de conversaciones y versiones, tablas transaccionales, las zonas y los disparadores de fecha. Acordar el corte por país con Automatizaciones para evitar que dos procesos publiquen el mismo día. No activar una programación diaria mientras quede pendiente la conciliación.
-
-Configurar explícitamente `ATOM_S3_WRITE_COUNTRIES`, por ejemplo `SV`, y `ATOM_S3_SOURCE_ZONES`, por ejemplo `{"SV":"America/El_Salvador"}`, solo tras verificar la zona. Usar `ATOM_S3_WRITER_USER` y `ATOM_S3_WRITER_PASSWORD` de un usuario de ingesta independiente con lectura de catálogos y tablas de Atom, inserción en lotes, conversaciones, documentos y eventos, y actualización de lotes y conversaciones. Mantener el lector de Pulso sin permisos de escritura.
-
-```sh
-npm run import:atom-s3 -- --date 2026-12-22 --countries SV --apply
-```
-
-Cada país y fecha se procesa en su propia transacción. Un lote idéntico devuelve `YA_CARGADO`. Una corrección del contenido requiere conciliación. Una conversación abierta con actividad estrictamente anterior se conserva como una versión anterior y se copia su historial a la versión nueva. Se rechazan solapamientos, hilos cerrados, emisores desconocidos, horas ambiguas, archivos múltiples sin cierre confirmado y conteos inconsistentes. Ante un fallo de escritura se revierte el país afectado. Revisar los demás países antes del reintento.
-
-El importador no programa evaluaciones, no modifica resultados de modelos y no borra archivos. Al publicar documentos vigentes pueden entrar en la selección ordinaria de Pulso. Comprobar la asignación por asesor, el comportamiento de las evaluaciones y la evidencia histórica antes del cambio definitivo.
+Revisar `pm2 logs pulso-atom-s3 --lines 30 --nostream` y la disponibilidad en Evaluaciones. Para detener nuevas cargas usar `pm2 stop pulso-atom-s3`. Antes de reactivar otra fuente, coordinar el cambio del selector de evaluación y evitar ejecutar ambos importadores. No borrar lotes ni reprocesar el histórico como medida de recuperación.

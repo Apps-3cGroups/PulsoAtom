@@ -1,3 +1,4 @@
+import { activeDelivery, S3_START_TIME } from './atom-s3-calendar.js';
 import { evaluationHooks } from './evaluation-hooks.js';
 import { randomUUID } from 'node:crypto';
 import { AppError, databaseError } from './errors.js';
@@ -276,7 +277,8 @@ export async function runAutomationTick(store, evaluator, date = new Date()) {
   const clock = automationClock(date, config.timezone);
   const activityDate = previousDate(clock.date);
   const runtime = state.settings.automationRuntime || {};
-  if (clock.time >= config.time && (!runtime.lastDetectionAt || date.getTime() - Date.parse(runtime.lastDetectionAt) >= config.pollSeconds * 1000)) {
+  const detectionTime = activeDelivery(clock.date) && config.time < S3_START_TIME ? S3_START_TIME : config.time;
+  if (clock.time >= detectionTime && (!runtime.lastDetectionAt || date.getTime() - Date.parse(runtime.lastDetectionAt) >= config.pollSeconds * 1000)) {
     // Claim a detection interval under the same lock used to reserve quota.
     const settingsTransaction = store.settingsTransaction ? fn => store.settingsTransaction(fn) : fn => store.transaction(s => fn(s.settings));
     const claimed = await settingsTransaction(settings => {
@@ -311,15 +313,15 @@ export async function runAutomationTick(store, evaluator, date = new Date()) {
             { id: 'automation', name: 'Sincronización del catálogo de países' }, source.countries);
           const minutes = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
           for (const c of config.countries.filter(c => c.enabled)) {
-            const hasLoad = source.loads?.some(l => l.country === c.code);
+            const hasLoad = source.loads?.find(l => l.country === c.code);
             const available = current.availability[c.code];
             if (hasLoad || available) {
               const alert = current.alerts?.find(a => a.id === `load:${activityDate}:${c.code}`);
               if (alert) alert.resolvedAt = date.toISOString();
-            } else if (minutes(clock.time) - minutes(config.time) >= config.missingLoadMinutes) recordAutomationAlert(s.settings, {
+            } else if (minutes(clock.time) - minutes(detectionTime) >= config.missingLoadMinutes) recordAutomationAlert(s.settings, {
               id: `load:${activityDate}:${c.code}`, type: 'missing_load', message: 'Todavía no se detecta carga disponible para este país.', country: c.code, activityDate }, date);
-            if (hasLoad && !available) recordAutomationAlert(s.settings, { id: `empty:${activityDate}:${c.code}`, type: 'no_eligible', message: 'Se detectó carga, sin conversaciones elegibles para la jornada.', country: c.code, activityDate }, date);
-            if (available) { const alert = current.alerts?.find(a => a.id === `empty:${activityDate}:${c.code}`); if (alert) alert.resolvedAt = date.toISOString(); }
+            if (hasLoad && !hasLoad.empty && !available) recordAutomationAlert(s.settings, { id: `empty:${activityDate}:${c.code}`, type: 'no_eligible', message: 'Se detectó carga, sin conversaciones elegibles para la jornada.', country: c.code, activityDate }, date);
+            if (available || hasLoad?.empty) { const alert = current.alerts?.find(a => a.id === `empty:${activityDate}:${c.code}`); if (alert) alert.resolvedAt = date.toISOString(); }
           }
           const errorAlert = current.alerts?.find(a => a.id === 'source-unavailable');
           if (errorAlert) errorAlert.resolvedAt = date.toISOString();

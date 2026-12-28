@@ -333,3 +333,172 @@ test('El diagnóstico acepta variables de ejecución, sin combinar dos pares de 
   );
   assert.deepEqual(s3Options(viaFile).credentials, { accessKeyId: 'id-archivo', secretAccessKey: 'valor-archivo' });
 });
+
+import { deliveryClock } from '../src/atom-s3-calendar.js';
+import { processDeposit, isolateConflicts } from '../src/atom-s3-daily.js';
+import { selectNew } from '../src/atom-s3-store.js';
+import { AtomReader } from '../src/atom.js';
+
+test('Primer depósito solo a partir del 29 a las 07:03 en Honduras, sin arrastre de fechas', (t) => {
+  const old = process.env.ATOM_S3_DAILY_FROM;
+  process.env.ATOM_S3_DAILY_FROM = '2026-12-29';
+  t.after(() => {
+    if (old === undefined) delete process.env.ATOM_S3_DAILY_FROM;
+    else process.env.ATOM_S3_DAILY_FROM = old;
+  });
+  const read = (s) => deliveryClock(new Date(s));
+  assert.equal(read('2026-12-29T05:59:59Z').due, false);
+  assert.equal(read('2026-12-29T13:02:59Z').due, false);
+  assert.deepEqual(read('2026-12-29T13:03Z'), { day: '2026-12-29', cut: '2026-12-28', time: '07:03', due: true });
+  assert.equal(read('2027-01-01T13:03Z').cut, '2026-12-31');
+});
+
+const mockTables = {
+  countries: 'countries',
+  agents: 'agents',
+  channels: 'channels',
+  batches: 'lots',
+  conversations: 'chats',
+  documents: 'docs',
+  events: 'events',
+};
+const deposit = (body, db, opts = {}) =>
+  processDeposit({
+    db,
+    t: mockTables,
+    source: {
+      bucket,
+      list: async () => (body === undefined ? [] : [part(0, Buffer.byteLength(body))]),
+      read: async () => Readable.from([body]),
+    },
+    date: '2026-12-01',
+    selectedCountries: ['SV'],
+    ...opts,
+  });
+function writer(known = []) {
+  const operations = [];
+  return {
+    operations,
+    async beginTransaction() {
+      operations.push('begin');
+    },
+    async rollback() {
+      operations.push('rollback');
+    },
+    async commit() {
+      operations.push('commit');
+    },
+    async query(sql, args) {
+      if (sql.startsWith('SELECT CodigoPais')) return [[{ id: 1 }]];
+      if (sql.startsWith('SELECT IdExternoAtom')) return [known.map((external) => ({ external }))];
+      if (sql.startsWith('SELECT')) return [[]];
+      operations.push([sql.trim().split(/\s+/).slice(0, 3).join(' '), args]);
+      return [{ insertId: 9, affectedRows: 1 }];
+    },
+  };
+}
+test('Depósito vacío crea lote terminado sin conversaciones. Ausente o inválido sigue pendiente', async () => {
+  for (const body of ['', '  \n', '[]', '{}']) {
+    const db = writer();
+    const [row] = await deposit(body, db);
+    assert.equal(row.estado, 'ARCHIVO_VACIO');
+    assert.equal(row.integracion.guardadas, 0);
+    assert.equal(db.operations[1][1][1], 0);
+    assert.equal(JSON.parse(db.operations[1][1][2]).archivoVacio, true);
+    assert.deepEqual(
+      db.operations.map((x) => (typeof x === 'string' ? x : x[0])),
+      ['begin', 'INSERT INTO lots', 'UPDATE lots SET', 'commit'],
+    );
+  }
+  for (const body of [undefined, '{', '[]\n' + JSON.stringify(sample('a'))]) {
+    const db = writer();
+    const [row] = await deposit(body, db);
+    assert.equal(row.estado, body === undefined ? 'SIN_ARCHIVO' : 'ERROR_FORMATO');
+    assert.deepEqual(db.operations, []);
+  }
+});
+test('La simulación y el descarte de existentes nunca actualizan la conversación, incluso con diferencias de mayúsculas', async () => {
+  const db = writer(['ABCDEFGHIJKLMNOPQRST']);
+  const data = JSON.stringify(sample('a'));
+  const [dry] = await deposit(data, db, { check: true });
+  assert.deepEqual(dry.integracion, { existentes: 1, nuevas: 0, enRevision: 0 });
+  assert.equal(db.operations.length, 0);
+  const [receipt] = await deposit(data, db);
+  assert.equal(receipt.integracion.existentes, 1);
+  assert.equal(receipt.integracion.guardadas, 0);
+  assert.deepEqual(
+    db.operations.map((x) => (typeof x === 'string' ? x : x[0])),
+    ['begin', 'INSERT INTO lots', 'UPDATE lots SET', 'commit'],
+  );
+  const fresh = await selectNew(db, mockTables, {
+    rows: [{ external: 'abcdefghijklmnopqrst' }, { external: 'new' }],
+  });
+  assert.deepEqual(fresh.rows, [{ external: 'new' }]);
+});
+test('Ante un error de inserción se revierte el país y queda pendiente de reintento', async () => {
+  const db = writer();
+  db.execute = async () => {
+    throw Error('privado');
+  };
+  const [row] = await deposit(JSON.stringify(sample('a')), db);
+  assert.equal(row.estado, 'ERROR_INTEGRACION');
+  assert.ok(!JSON.stringify(row).includes('privado'));
+  assert.equal(db.operations.at(-1), 'rollback');
+});
+test('Los identificadores compartidos entre países quedan fuera de ambos lotes', () => {
+  const cuts = ['SV', 'HN'].map((country) => ({
+    country,
+    stats: { ambiguas: 0 },
+    rows: [{ external: 'same' }, { external: country }],
+  }));
+  isolateConflicts(cuts);
+  for (const cut of cuts) {
+    assert.equal(cut.enRevision, 1);
+    assert.deepEqual(cut.rows, [{ external: cut.country }]);
+  }
+});
+test('Lee únicamente lotes confirmados para el corte solicitado e informa lotes vacíos sin texto', async (t) => {
+  const old = process.env.ATOM_S3_DAILY_FROM;
+  process.env.ATOM_S3_DAILY_FROM = '2026-12-29';
+  t.after(() => {
+    if (old === undefined) delete process.env.ATOM_S3_DAILY_FROM;
+    else process.env.ATOM_S3_DAILY_FROM = old;
+  });
+  const reader = Object.create(AtomReader.prototype);
+  reader.tables = mockTables;
+  reader.readCountryCatalog = async () => [];
+  const date = '2026-12-28';
+  const loadedAt = new Date('2026-12-29T13:04Z');
+  reader.pool = {
+    async query(sql, args) {
+      if (sql.includes('AS lot')) {
+        assert.match(sql, /Estado='LISTO' AND DocumentosProcesados=DocumentosEsperados/);
+        assert.equal(args[0].length, 8);
+        assert.ok(args[0].every((k) => k.endsWith(date)));
+        return [
+          [
+            { id: 1, lot: 'ATOM-S3:SV:' + date, total: 1, loadedAt },
+            { id: 2, lot: 'ATOM-S3:NI:' + date, total: 0, loadedAt },
+          ],
+        ];
+      }
+      assert.deepEqual(args, [[1, 2]]);
+      assert.match(sql, /IdDocumentoVigente=d.IdDocumento/);
+      return [
+        [
+          {
+            IdConversacion: 9,
+            CountryCode: 'SV',
+            IdLoteIngesta: 1,
+            IdDocumentoVigente: 42,
+            IngestaInicioUtc: loadedAt,
+          },
+        ],
+      ];
+    },
+  };
+  const result = await reader.readAutomationSource({ date });
+  assert.equal(result.loads[1].empty, true);
+  assert.equal(result.conversations.length, 1);
+  assert.equal(result.conversations[0].id, '9');
+});

@@ -60,7 +60,8 @@ export async function preview(paths, open = (path) => createReadStream(path, { e
     if (!groups.has(cut)) groups.set(cut, { country, date, chats: new Map(), repeats: 0, emptyFiles: 0 });
     const group = groups.get(cut);
     let line = 0,
-      records = 0;
+      records = 0,
+      emptyMarker = false;
     const stream = await open(path);
     try {
       const input = createInterface({ input: stream, crlfDelay: Infinity });
@@ -68,7 +69,13 @@ export async function preview(paths, open = (path) => createReadStream(path, { e
         line++;
         if (!raw.trim()) continue;
         try {
+          check(!emptyMarker, 'marcador vacío mezclado con datos');
           const r = parse(raw);
+          if (r && typeof r === 'object' && !Object.keys(r).length) {
+            check(!records, 'marcador vacío mezclado con datos');
+            emptyMarker = true;
+            continue;
+          }
           check(
             r?.fecha_corte === date && nonempty(r.company_id) && nonempty(r.identificador_unico),
             'corte o identificadores inválidos',
@@ -189,7 +196,7 @@ function statusFor(error, stage) {
   return 'ERROR_' + stage;
 }
 
-export async function probe(source, requested, { selectedCountries, onCut, onError } = {}) {
+export async function probe(source, requested, { selectedCountries, onCut, onEmpty, onError } = {}) {
   if (requested)
     check(
       /^\d{4}-\d{2}-\d{2}$/.test(requested) &&
@@ -256,9 +263,14 @@ export async function probe(source, requested, { selectedCountries, onCut, onErr
       const [counts] = summary(groups);
       Object.assign(row, counts);
       row.estado = counts.archivosVacios ? 'ARCHIVO_VACIO' : 'LEIDO';
-      if (onCut && row.estado === 'LEIDO') {
+      if (counts.archivosVacios && counts.archivosVacios !== selected.length) {
+        row.estado = 'REVISAR_PARTES';
+        continue;
+      }
+      const handle = row.estado === 'LEIDO' ? onCut : onEmpty;
+      if (handle) {
         stage = 'INTEGRACION';
-        row.integracion = await onCut(groups.values().next().value, selected);
+        row.integracion = await handle(groups.values().next().value, selected);
       }
     } catch (error) {
       row.estado = statusFor(error, stage);

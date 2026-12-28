@@ -13,7 +13,7 @@ try {
     apply: values.apply,
   });
   console.log(JSON.stringify(result, null, 2));
-  if (result.some((r) => r.estado !== 'LEIDO')) process.exitCode = 2;
+  if (result.some((r) => !['LEIDO', 'ARCHIVO_VACIO'].includes(r.estado))) process.exitCode = 2;
 } catch (error) {
   console.error(reason(error));
   process.exitCode = 1;

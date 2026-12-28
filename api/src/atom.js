@@ -1,3 +1,5 @@
+import { activeDelivery, lotKey } from './atom-s3-calendar.js';
+import { countries as atomCountries } from './atom-s3-reader.js';
 import { zonedDayBounds } from './automation-source.js';
 import { digest, sourceFingerprint, rememberSourceFingerprint } from './evaluation-context.js';
 import { localMidnight, nextDate } from './overview-query.js';
@@ -192,6 +194,30 @@ export class AtomReader {
   }
   async readAutomationSource({ date, timezone }) {
     const { conversations: c, documents: d, countries: p, batches: b, events: e } = this.tables;
+    if (activeDelivery(nextDate(date))) {
+      const keys = [...atomCountries.values()].map(country => lotKey(country, date));
+      const [loads] = await this.pool.query(`SELECT IdLoteIngesta AS id, IdExternoN8n AS lot, FechaFinUtc AS loadedAt,
+        DocumentosProcesados AS total FROM ${b}
+        WHERE IdExternoN8n IN (?) AND Estado='LISTO' AND DocumentosProcesados=DocumentosEsperados AND FechaFinUtc IS NOT NULL`, [keys]);
+      const countries = await this.readCountryCatalog();
+      if (!loads.length) return { countries, loads: [], conversations: [] };
+      // Use committed batch IDs, not a UTC time range. Each country uses its own civil day.
+      const [rows] = await this.pool.query(`SELECT c.IdConversacion,c.FechaFinUtc,c.FechaUltimaActividadUtc,
+        c.IdDocumentoVigente,d.Sha256,d.IdLoteIngesta,l.FechaInicioUtc AS IngestaInicioUtc,p.ISO_Code2 AS CountryCode
+        FROM ${b} l JOIN ${d} d ON d.IdLoteIngesta=l.IdLoteIngesta AND d.Estado='LISTO'
+        JOIN ${c} c ON c.IdConversacion=d.IdConversacion AND c.IdDocumentoVigente=d.IdDocumento
+        JOIN ${p} p ON p.CodigoPais=c.CodigoPais
+        WHERE l.IdLoteIngesta IN (?) AND l.Estado='LISTO'
+        AND EXISTS (SELECT 1 FROM ${e} ev WHERE ev.IdDocumento=d.IdDocumento
+          AND ev.TipoOrigen='text' AND LENGTH(TRIM(COALESCE(ev.Texto,'')))>0)
+        ORDER BY c.IdConversacion`, [loads.map(row => row.id)]);
+      const lots = new Map(loads.map(row => [String(row.id), row.lot]));
+      if (rows.some(row => lots.get(String(row.IdLoteIngesta)) !== lotKey(row.CountryCode, date)))
+        throw new Error('ATOM_S3_LOTE_INCONSISTENTE');
+      return this.automationSource(date, countries, loads.map(row => ({
+        country: row.lot.split(':')[1], loadedAt: iso(row.loadedAt), empty: Number(row.total) === 0,
+      })), rows);
+    }
     const { start, end } = zonedDayBounds(date, timezone);
     // Activity is based on source messages, including chats that continued later.
     // Return identifiers/metadata only. Full text is fetched for selected IDs.
@@ -213,7 +239,10 @@ export class AtomReader {
       FROM ${c} c INNER JOIN ${d} d ON d.IdDocumento = c.IdDocumentoVigente AND d.Estado = 'LISTO'
       INNER JOIN ${p} p ON p.CodigoPais = c.CodigoPais INNER JOIN ${b} l ON l.IdLoteIngesta = d.IdLoteIngesta
       WHERE l.FechaInicioUtc >= ? GROUP BY p.ISO_Code2`, [end]);
-    return { countries, loads: loads.map(row => ({ country: row.country, loadedAt: iso(row.loadedAt) })),
+    return this.automationSource(date, countries, loads.map(row => ({ country: row.country, loadedAt: iso(row.loadedAt) })), rows);
+  }
+  automationSource(date, countries, loads, rows) {
+    return { countries, loads,
       conversations: rows.map(row => ({ id: String(row.IdConversacion), country: row.CountryCode, completed: !!row.FechaFinUtc,
         date, lastActivityAt: optionalIso(row.FechaUltimaActividadUtc), sourceDocumentId: String(row.IdDocumentoVigente),
         sourceDocumentHash: row.Sha256 || null, ingestionBatchId: row.IdLoteIngesta == null ? null : String(row.IdLoteIngesta),

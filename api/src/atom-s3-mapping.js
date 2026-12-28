@@ -55,12 +55,16 @@ export function channelDirectory(rows, country, config) {
 
 export function prepareCut(group, files, zone, { agent, channel }) {
   const { start, end, toUtc } = clockFor(group.date, zone);
-  if (!files.length || group.emptyFiles || !group.chats.size) throw new CutError('CORTE_VACIO');
+  if (!files.length || (group.emptyFiles ? group.emptyFiles !== files.length || group.chats.size : !group.chats.size))
+    throw new CutError('CORTE_VACIO');
   const rows = [];
   const stats = { variosAsesores: 0, sinIdentificarAsesor: 0, sinCanal: 0, sinTexto: 0, ambiguas: 0 };
   for (const chat of group.chats.values()) {
     const blocking = [...chat.alertas].some((a) => !['sin texto ni tipo', 'varios asesores'].includes(a));
-    if (blocking) stats.ambiguas++;
+    if (blocking) {
+      stats.ambiguas++;
+      continue;
+    }
     const customers = new Set(),
       authors = new Set();
     const events = chat.eventos.map((e) => {
@@ -105,6 +109,6 @@ export function prepareCut(group, files, zone, { agent, channel }) {
     rows,
     stats,
     files,
-    fingerprint: digestCut([zone, rows.map((r) => r.hash)]),
+    fingerprint: digestCut([zone, files.map((f) => [f.Key, f.ETag]), rows.map((r) => r.hash)]),
   };
 }
