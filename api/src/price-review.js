@@ -1,3 +1,4 @@
+import { comparePrice, summarizePrices } from './final-price.js';
 import { digest, selectedEvaluation, sourceFingerprint } from './evaluation-context.js';
 import { hasCompleteLocalModelPair } from './operational-evaluation.js';
 import { agreedProductNames, extractPriceClaims, samePresentation } from './price-claims.js';
@@ -68,17 +69,9 @@ async function evaluatePricesOnly({ check, conversation, lookup = lookupCurrentP
       item.reason = 'consulta_incompleta'; continue;
     }
     if (!samePresentation(claim, product)) { item.reason = 'presentacion_sin_identificar'; continue; }
-    const catalogCents = priceCents(product.price);
-    if (catalogCents === null || catalogCents <= 0) { item.reason = 'precio_no_disponible'; continue; }
-    const differenceCents = Math.abs(claim.quotedCents - catalogCents);
-    Object.assign(item, { catalogCents, differenceCents, value: differenceCents > PRICE_TOLERANCE_CENTS ? 1 : 0,
-      status: 'evaluado', reason: differenceCents > PRICE_TOLERANCE_CENTS ? 'diferencia' : 'coincide' });
+    Object.assign(item, comparePrice(item, conversation.country, product));
   }
-  const different = result.cases.some(c => c.status === 'evaluado' && c.value === 1);
-  const complete = result.cases.every(c => c.status === 'evaluado');
-  if (different || complete) Object.assign(result, { status: 'evaluado', value: different ? 1 : 0,
-    reason: different ? 'diferencia' : 'coincide' });
-  else result.reason = result.cases.find(c => c.status !== 'evaluado').reason;
+  summarizePrices(result);
   return { result, retry };
 }
 
@@ -93,30 +86,36 @@ function priceOnlyChecklistResult({ variable, conversation, evaluation, reviews 
   const cases = review.cases || [];
   // Recompute conclusive decisions from persisted source evidence. A row alone
   // cannot turn a stale source, wrong country or rounded float into a flag.
-  const proven = item => item.status === 'evaluado' && item.requestId && scope && review.unit === scope.unit
-    && review.currency === scope.currency && item.currency === scope.currency
-    && Number.isFinite(Date.parse(item.checkedAt)) && item.product?.unit === scope.unit
-    && item.product?.code && productMatchesName(item.productName, item.product.name)
-    && samePresentation(item, item.product) && Number.isSafeInteger(item.quotedCents) && item.quotedCents > 0
-    && priceCents(item.product.price) === item.catalogCents && item.catalogCents > 0
-    && item.differenceCents === Math.abs(item.quotedCents - item.catalogCents)
-    && item.value === (item.differenceCents > PRICE_TOLERANCE_CENTS ? 1 : 0)
-    && conversation.messages.some(m => String(m.id) === item.messageId && m.text === item.quote && ['humano', 'bot'].includes(m.actor));
+  const proven = item => {
+    if (!item.product?.basePrice) return false;
+    const computed = comparePrice(item, conversation.country, item.product);
+    return item.status === 'evaluado' && item.requestId && scope && review.unit === scope.unit
+      && review.currency === scope.currency && item.currency === scope.currency
+      && Number.isFinite(Date.parse(item.checkedAt)) && item.product?.unit === scope.unit
+      && item.product?.code && productMatchesName(item.productName, item.product.name)
+      && samePresentation(item, item.product) && Number.isSafeInteger(item.quotedCents) && item.quotedCents > 0
+      && computed.catalogCents === item.catalogCents && computed.value === item.value
+      && computed.product.baseCents === item.product.baseCents && computed.product.taxPercent === item.product.taxPercent
+      && priceCents(item.product.price) === item.catalogCents && item.catalogCents > 0
+      && item.differenceCents === computed.differenceCents
+      && conversation.messages.some(m => String(m.id) === item.messageId && m.text === item.quote && ['humano', 'bot'].includes(m.actor));
+  };
   const valid = cases.filter(proven), different = valid.filter(c => c.value === 1);
   const complete = cases.length > 0 && valid.length === cases.length;
-  const result = pending(priceReasons[review.reason] || priceReasons.pendiente);
+  const result = pending(cases.some(c => c.status === 'evaluado' && !valid.includes(c))
+    ? priceReasons.precio_final_sin_confirmar : priceReasons[review.reason] || priceReasons.pendiente);
   if (different.length || complete) Object.assign(result, { status: 'evaluado', value: different.length ? 1 : 0,
-    reason: different.length ? 'El precio informado difiere del precio actual de OneLake en más de 0.01 en la moneda indicada.'
-      : 'Los precios identificados coinciden con el precio actual de OneLake dentro de la tolerancia de 0.01.',
+    reason: different.length ? 'El precio informado difiere del precio final calculado con datos de OneLake en más de 0.01 en la moneda indicada.'
+      : 'Los precios identificados coinciden con el precio final calculado con datos de OneLake dentro de la tolerancia de 0.01.',
     evidence: [...new Map(different.map(c => [c.messageId, { messageId: c.messageId, quote: c.quote }])).values()] });
   result.verification = { source: 'onelake-price', reference: 'current', checkedAt: review.checkedAt,
     currency: review.currency, unit: review.unit, toleranceCents: PRICE_TOLERANCE_CENTS,
     cases: cases.map(c => ({ messageId: c.messageId, quote: c.quote, productName: c.productName,
       product: c.product, currency: c.currency, quotedCents: c.quotedCents,
-      catalogCents: c.catalogCents, differenceCents: c.differenceCents, checkedAt: c.checkedAt, requestId: c.requestId,
-      status: proven(c) ? 'evaluado' : 'no_evaluado', value: proven(c) ? c.value : null,
-      reason: proven(c) ? c.value ? 'Diferencia contra el precio actual' : 'Dentro de tolerancia'
-        : priceReasons[c.reason] || priceReasons.consulta_incompleta })) };
+      catalogCents: c.product?.basePrice ? c.catalogCents : null, differenceCents: valid.includes(c) ? c.differenceCents : null, checkedAt: c.checkedAt, requestId: c.requestId,
+      status: valid.includes(c) ? 'evaluado' : 'no_evaluado', value: valid.includes(c) ? c.value : null,
+      reason: valid.includes(c) ? c.value ? 'Diferencia contra el precio final' : 'Dentro de tolerancia'
+        : c.status === 'evaluado' ? priceReasons.precio_final_sin_confirmar : priceReasons[c.reason] || priceReasons.consulta_incompleta })) };
   return result;
 }
 

@@ -16,7 +16,7 @@ import { enableNavigationSummaryCache } from '../src/navigation-cache.js';
 import { memoryJournal } from './fixtures/onelake-journal.js';
 
 const date = '2026-12-07T20:00:00.000Z', name = 'Xirmen 5 mg';
-const product = { unit: 'FA', code: '1101111', localCode: '1111', name, presentation: 'Frasco', purchaseUnit: '1', fractionUnit: '1', price: '100.00' };
+const product = { unit: 'FA', code: '1101111', localCode: '1111', name, presentation: 'Frasco', purchaseUnit: '1', fractionUnit: '1', price: '100.00', taxable: '0', thirdTax: '0' };
 const env = { GATEWAY_BASE_URL: 'https://gateway.example.invalid', GATEWAY_PORTAL_KEY: 'portal-pulso', AGENT_SHARED_TOKEN: 'synthetic-token-not-a-secret' };
 function fixture(country = 'HN', quote = `${name} frasco: HNL 100.02`) {
   const state = createState(false);
@@ -197,12 +197,13 @@ function connector(rows = [product], patch = {}) {
       upstream_status_code: 200, response: { columns: Object.keys(product), rows, row_count: rows.length, truncated: false, ...patch } });
   } };
 }
-test('OneLake query scopes the country, reads only precio_producto and safely handles literal source names', async () => {
+test('OneLake query scopes the country, reads price and product tax markers and safely handles literal source names', async () => {
   const remote = connector();
   const r = await lookupCurrentPrice({ country: 'HN', productName: name, env, fetchImpl: remote.fetchImpl, now: () => new Date(date) });
   assert.equal(r.products[0].price, '100.00'); assert.equal(r.checkedAt, date);
   assert.match(remote.queries[0], /codigo_unidad_negocio = 'FA'/);
   assert.match(remote.queries[0], /TRY_CAST\(activo AS INTEGER\) = 1/);
+  assert.match(remote.queries[0], /impuesto_obligatorio.*admite_isv_tercera/);
   assert.doesNotMatch(remote.queries[0], /promocion|precio_sin_descuento|faltantes|catalogo_sucursales/);
   const escaped = connector([]);
   await lookupCurrentPrice({ country: 'HN', productName: "Xirmen' OR 1=1 --", env, fetchImpl: escaped.fetchImpl });
@@ -235,4 +236,34 @@ test('worker resumes persisted work and failures remain unevaluated with bounded
   } }, { lookup: async () => { calls++; throw new Error('synthetic error'); }, now: () => new Date(date) });
   try { const { result, retryAt } = await done; assert.equal(result.value, null); assert.equal(result.reason, 'error_de_consulta'); assert.equal(retryAt, null); assert.equal(calls, 1); }
   finally { await worker.stop(); }
+});
+
+test('GT usa el impuesto marcado para el producto, conserva la base y descarta una referencia adulterada', async () => {
+  const f = fixture('GT', name + ' frasco GTQ 158.13');
+  Object.assign(f.response.products[0], { price: '141.19', taxable: '1' });
+  const { result } = await f.run();
+  const item = result.cases[0];
+  assert.equal(item.product.basePrice, '141.19');
+  assert.equal(item.product.taxPercent, 12);
+  assert.equal(item.catalogCents, 15813);
+  const visible = () => f.view().variables.find(v => v.id === PRICE_FLAG).result;
+  assert.equal(visible().value, 0);
+  Object.assign(item, { catalogCents: 14119, value: 1, differenceCents: 1694 });
+  item.product.price = '141.19';
+  assert.equal(visible().value, null);
+});
+
+test('no atribuye el impuesto de GT a otros países, exentos, referencias incompletas ni promociones', async () => {
+  for (const [country, taxable, thirdTax] of [['GT',null,'0'],['GT','1','1'],['GT','2','0'],['SV','1','0'],['HN','1','0']]) {
+    const f = fixture(country, name + ' frasco ' + priceCountries[country].currency + ' 100.02');
+    Object.assign(f.response.products[0], { taxable, thirdTax });
+    const { result } = await f.run();
+    assert.equal(result.cases[0].reason, 'precio_final_sin_confirmar');
+    assert.equal(result.value, null);
+    assert.equal(result.cases[0].differenceCents, null);
+  }
+  const f = fixture('GT', name + ' frasco GTQ 120.00\nPrecio con descuento aplicado');
+  const { result } = await f.run();
+  assert.equal(result.cases[0].reason, 'alcance_no_comparable');
+  assert.equal(result.value, null);
 });

@@ -98,7 +98,7 @@ export function conversationView(state, conversation, context = viewContext(stat
       : substitution ? substitutionChecklistResult({ variable: definition, conversation, evaluation, reviews: state.substitutionReviews })
       : price ? priceChecklistResult({ variable: definition, conversation, evaluation, reviews: state.priceReviews })
       : fap ? fapChecklistResult({ variable: definition, conversation, evaluation,
-      checks: state.fapShortageReviews, mappings: state.advisorMappings })
+      checks: state.fapShortageReviews, openChecks: state.openFapChecks, mappings: state.advisorMappings })
       : resultMap.get(ref.id) || { variableId: ref.id, status: 'no_evaluado', value: null, evidence: [] };
     if (detail && external) {
       const consultations = flagQueryEvidence(state.oneLakeQueries, { variable: definition, conversation, evaluation });

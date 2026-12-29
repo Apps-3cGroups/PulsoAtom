@@ -43,7 +43,7 @@ export default function OneLakeConsultations({ consultations = [], clock, onShow
               <Descriptions.Item label="Calidad del horario">{item.comparable ? 'Horario general comparable' : item.explanation || 'Pendiente de validación'}</Descriptions.Item>
             </>}
             {query.integration === 'onelake-product' && <><Descriptions.Item label="Principio activo">{item.ingredient || 'Sin dato'}</Descriptions.Item><Descriptions.Item label="Concentración">{item.concentration || 'Sin dato'}</Descriptions.Item></>}
-            {query.integration === 'onelake-price' && <Descriptions.Item label="Precio devuelto">{formatPriceCents(item.priceCents, query.response.currency || query.currency)}</Descriptions.Item>}
+            {query.integration === 'onelake-price' && <Descriptions.Item label="Precio del catálogo antes de ajustes">{formatPriceCents(item.priceCents, query.response.currency || query.currency)}</Descriptions.Item>}
             {query.integration === 'onelake-substitution' && <Descriptions.Item label="Sustituto declarado">{item.substituteName || (item.substituteCode === '0' ? 'Sin sustituto declarado' : 'Sin confirmar')}{item.substituteCode && item.substituteCode !== '0' ? ` · Código ${item.substituteCode}` : ''}</Descriptions.Item>}
             {(item.substitutes || []).map((target, i) => <Descriptions.Item key={i} label="Destino / marca">{target.name} · {target.ownBrand || 'Marca sin confirmar'}</Descriptions.Item>)}
           </Descriptions>

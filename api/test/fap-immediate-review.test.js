@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findAdvisorFapImmediate } from '../src/services/advisor-fap-shortages.js';
-import { enqueueFapAfterEvaluation, runAutomaticFapCheck, recoverAutomaticFap } from '../src/fap-automatic-review.js';
+import { enqueueFapAfterEvaluation, runAutomaticFapCheck, recoverAutomaticFap, recoverMappedFap } from '../src/fap-automatic-review.js';
 import { fapCountryUnits } from '../src/fap-policy.js';
 import { verifyImmediateFap } from '../src/fap-immediate-review.js';
 import { fixture } from './fixtures/fap-state.js';
@@ -290,6 +290,19 @@ test('la recuperación de una evaluación regional completa no vuelve a inferir 
   assert.equal(newCheck.similarityVersion, 1);
   assert.notEqual(newCheck.id, digest([newCheck.candidateId, newCheck.evaluationIds, 2]));
   assert.deepEqual(pages, ['', '123', '', '123']);
+  const reopened = [];
+  store.fapShortagePilot.mappingCandidates = async () => [f.c.id];
+  store.fapShortagePilot.recoverPendingAutomatic = async (_, checks, opts) => {
+    assert.equal(opts.mappingOnly, true);
+    reopened.push(...checks);
+  };
+  const event = { ...newCheck, atomAdvisorId: '9', country: 'GT' };
+  store.reader = { readFapPilotEvents: async () => [event] };
+  await recoverMappedFap(store, f.state.advisorMappings);
+  assert.equal(reopened.length, 0);
+  event.country = 'SV';
+  await recoverMappedFap(store, f.state.advisorMappings);
+  assert.deepEqual(reopened, [newCheck]);
   assert.equal(f.state.evaluations.length, 2);
 });
 

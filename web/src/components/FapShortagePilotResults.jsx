@@ -1,3 +1,4 @@
+import { fapStatusLabel } from '../services/fapVerification';
 import { Button, Card, Tag } from 'antd';
 
 export const shortageLabels = { no_manejado: 'Producto no manejado', agotado: 'Producto agotado' };
@@ -36,7 +37,7 @@ export default function FapShortagePilotResults({ pilot, clock, onShowMessage, o
     {pilot.flags.map(flag => <Tag color="error" key={flag.id}>{flag.name}</Tag>)}
     {pilot.cases.length > 0 && <ul>
       {pilot.cases.map(row => <li key={row.id}>
-        <strong>{shortageLabels[row.type]} · {row.policyVersion === 2 && row.status === 'omision_confirmada' ? 'Sin registro al consultar' : statuses[row.status]}</strong>
+        <strong>{shortageLabels[row.type]} · {row.policyVersion === 2 && row.status === 'omision_confirmada' ? 'Sin registro al consultar' : row.status === 'pendiente' ? fapStatusLabel({ pendingCode: row.reason }, 'Pendiente') : statuses[row.status]}</strong>
         {row.productName && <span> · {row.productName}</span>}
         {row.productCode && <span> · Código {row.productCode}</span>}
         {row.branch && <span> · Sucursal {row.branch}</span>}

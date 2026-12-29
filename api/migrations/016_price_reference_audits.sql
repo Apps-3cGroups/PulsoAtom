@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS price_reference_audits (
+  id CHAR(36) CHARACTER SET ascii PRIMARY KEY,
+  checked_at DATETIME(3) NOT NULL,
+  payload JSON NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

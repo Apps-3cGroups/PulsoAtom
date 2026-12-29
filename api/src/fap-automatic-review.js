@@ -86,11 +86,49 @@ export async function recoverAutomaticFap(store, now = new Date()) {
   }
 }
 
+// After an advisor mapping changes, only reopen unresolved checks for
+// messages whose author can now be identified. No model calls or new jobs.
+export async function recoverMappedFap(store, mappings, now = new Date()) {
+  const repository = store.fapShortagePilot;
+  const since = fapPilotWindow(now).from.toISOString();
+  const ids = await repository.mappingCandidates(since);
+  const active = mappings.filter(m => m.active && m.atomAdvisorId && m.faUsername);
+  if (!active.length) return;
+  for (let start = 0; start < ids.length; start += 40) {
+    const batch = ids.slice(start, start + 40);
+    const events = await store.reader.readFapPilotEvents(active.map(m => String(m.atomAdvisorId)), { conversationIds: batch });
+    if (!events.length) continue;
+    const state = await store.readFapRecoveryContext(batch), checks = [];
+    for (const c of state.conversations) {
+      const jobId = selectedEvaluation(state, c)?.jobId;
+      const job = state.jobs.find(j => j.id === jobId);
+      if (!job || !enqueueFapAfterEvaluation(state, job, c)) continue;
+      for (const check of state.fapAutomaticChecks) {
+        if (events.some(e => e.country === c.country && e.conversationId === c.id && e.documentId === check.documentId
+          && e.messageId === check.messageId && e.reportedAt === check.reportedAt
+          && active.some(m => m.country === c.country && String(m.atomAdvisorId) === String(e.atomAdvisorId)))) checks.push(check);
+      }
+    }
+    if (checks.length) await repository.recoverPendingAutomatic(since, checks, { mappingOnly: true });
+  }
+}
+
 export function startFapAutomaticWorker(store, units = fapCountryUnits()) {
   const repository = store.fapShortagePilot;
   let active = null, stopped = false;
-  let recovered = false;
+  let recovered = false, signature, nextMappingCheck = 0;
   const drain = async () => {
+    if (repository.mappingCandidates && Date.now() >= nextMappingCheck) {
+      nextMappingCheck = Date.now() + 60_000;
+      try {
+        const mappings = await store.advisorMappings.list();
+        const version = digest(mappings.map(m => [m.id, m.version, m.active]));
+        if (recovered && signature !== version) await recoverMappedFap(store, mappings);
+        signature = version;
+      } catch (error) {
+        console.error('Error al revisar vínculos de FA:', error.code || error.name);
+      }
+    }
     if (!recovered) {
       await recoverAutomaticFap(store);
       recovered = true;

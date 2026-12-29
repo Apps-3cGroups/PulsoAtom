@@ -25,6 +25,20 @@ export class FapShortagePilotStore {
     return hits;
   }
 
+  async readOpenChecks(id) {
+    const [rows] = await this.pool.execute(`SELECT payload, attempts, lease_token IS NOT NULL AS leased
+      FROM fap_automatic_checks WHERE completed_at IS NULL AND payload->>'$.conversationId' = ?`, [id]);
+    return rows.map(row => ({ ...parse(row.payload), stage: row.leased ? 'procesando' : row.attempts ? 'reintento' : 'en_cola' }));
+  }
+
+  async mappingCandidates(since) {
+    const [rows] = await this.pool.execute(`SELECT DISTINCT conversation_id AS id FROM fap_shortage_reviews
+      WHERE payload->>'$.reportedAt' >= ? AND payload->>'$.origin' = 'automatic'
+        AND payload->>'$.status' = 'pendiente'
+        AND payload->>'$.reason' IN ('vinculo_de_fa_sin_verificar', 'mapeo_ambiguo') ORDER BY id`, [since]);
+    return rows.map(row => String(row.id));
+  }
+
   async readForConversation(id, fingerprint) {
     const [rows] = await this.pool.execute(`SELECT payload FROM fap_shortage_reviews
       WHERE conversation_id = ? AND source_hash = ? ORDER BY checked_at DESC, id`, [id, fingerprint]);
@@ -49,7 +63,7 @@ export class FapShortagePilotStore {
       VALUES ${data.map(() => '(?, ?, UTC_TIMESTAMP(3))').join(', ')}`, data.flat());
   }
 
-  async recoverPendingAutomatic(since, checks, { replay = false, preview = false } = {}) {
+  async recoverPendingAutomatic(since, checks, { replay = false, preview = false, mappingOnly = false } = {}) {
     if (!checks.length) return 0;
     // INSERT IGNORE alone keeps the original (possibly empty) product. Refresh
     // only work reconstructed from the selected pair, under the original ID.
@@ -77,6 +91,7 @@ export class FapShortagePilotStore {
         AND JSON_EXTRACT(c.payload, '$.candidateId') = JSON_EXTRACT(fresh.item, '$.candidateId')
         AND JSON_EXTRACT(c.payload, '$.documentId') = JSON_EXTRACT(fresh.item, '$.documentId')
         AND JSON_EXTRACT(c.payload, '$.agreed') = JSON_EXTRACT(fresh.item, '$.agreed')
+        ${mappingOnly ? "AND r.payload->>'$.reason' IN ('vinculo_de_fa_sin_verificar', 'mapeo_ambiguo')" : ''}
         AND (? = 0 OR JSON_EXTRACT(c.payload, '$.productContextVersion') IS NULL)
         AND NOT EXISTS (SELECT 1 FROM fap_shortage_reviews other WHERE other.conversation_id = r.conversation_id
           AND other.source_hash = r.source_hash
