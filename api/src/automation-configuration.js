@@ -149,13 +149,22 @@ export function reserveDailyAssignments(state, conversations, job) {
     if (!policy?.enabled || policy.paused) throw new AppError(409, 'El país está deshabilitado o pausado.', 'SCHEDULE_CHANGED');
     const id = assignmentId(activityDate, c.country, c.id);
     const existing = state.dailyAssignments.find(row => row.id === id);
-    if (existing) {
+    if (existing && !existing.campaignExclusion) {
       if (!revisionOf || existing.jobId !== revisionOf) throw new AppError(409, 'La conversación ya fue seleccionada.', 'DAILY_ALREADY_STARTED');
       existing.jobId = job.id; existing.jobIds.push(job.id); existing.sourceVersion = automationSourceVersion(c);
     } else {
       if (revisionOf) throw new AppError(409, 'No existe una selección para recuperar.', 'INVALID_RECHECK');
-      const used = state.dailyAssignments.filter(row => row.activityDate === activityDate && row.country === c.country).length;
+      const used = state.dailyAssignments.filter(row => row.activityDate === activityDate && row.country === c.country && !row.campaignExclusion).length;
       if (used >= policy.dailyLimit) throw new AppError(409, 'El cupo del país ya fue asignado.', 'DAILY_ALREADY_STARTED');
+      // Una revisión del documento puede incorporar una respuesta del cliente.
+      if (existing) {
+        (existing.exclusionHistory ||= []).push(existing.campaignExclusion);
+        delete existing.campaignExclusion;
+        existing.jobIds.push(job.id);
+        existing.jobId = job.id;
+        existing.sourceVersion = automationSourceVersion(c);
+        continue;
+      }
       state.dailyAssignments.push({ id, activityDate, country: c.country, conversationId: c.id, jobId: job.id,
         jobIds: [job.id], createdAt: job.createdAt, sourceVersion: automationSourceVersion(c) });
     }

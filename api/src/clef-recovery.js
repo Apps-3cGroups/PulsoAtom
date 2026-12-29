@@ -31,7 +31,7 @@ export function idleForRecovery({ settings, jobs, tasks, dailyAssignments }, now
   const automatic = new Set(jobs.filter(j => j.automation && !j.automation.cancelledAt).map(j => j.id));
   if (tasks.some(t => automatic.has(t.jobId) && open.has(t.status))) return false;
   const counts = new Map();
-  for (const a of dailyAssignments) if (a.activityDate === day) counts.set(a.country, (counts.get(a.country) || 0) + 1);
+  for (const a of dailyAssignments) if (a.activityDate === day && !a.campaignExclusion) counts.set(a.country, (counts.get(a.country) || 0) + 1);
   return config.countries.filter(c => c.enabled && !c.paused).every(c => {
     const n = runtime.availability?.[c.code];
     return Number.isInteger(n) && (counts.get(c.code) || 0) >= Math.min(n, c.dailyLimit);

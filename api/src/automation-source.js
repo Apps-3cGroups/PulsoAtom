@@ -22,7 +22,7 @@ export function zonedDayBounds(date, timezone) {
 export function selectAutomationCandidates(source, assignments, configuration, activityDate) {
   const selected = [], groups = [];
   for (const country of configuration.countries.filter(c => c.enabled && !c.paused)) {
-    const used = assignments.filter(a => a.activityDate === activityDate && a.country === country.code);
+    const used = assignments.filter(a => a.activityDate === activityDate && a.country === country.code && !a.campaignExclusion);
     const ids = new Set(used.map(a => a.conversationId));
     const remaining = Math.max(0, country.dailyLimit - ids.size);
     const candidates = source.filter(c => c.country === country.code && !ids.has(c.id)

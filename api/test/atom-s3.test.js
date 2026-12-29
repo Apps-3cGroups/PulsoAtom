@@ -483,6 +483,7 @@ test('Lee únicamente lotes confirmados para el corte solicitado e informa lotes
         ];
       }
       assert.deepEqual(args, [[1, 2]]);
+      if (sql.includes('ev.NumeroFila AS line')) return [[]];
       assert.match(sql, /IdDocumentoVigente=d.IdDocumento/);
       return [
         [

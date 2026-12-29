@@ -297,7 +297,7 @@ export async function runAutomationTick(store, evaluator, date = new Date()) {
           migrateDailyAssignments(s);
           for (const row of source.conversations) {
             const assignment = s.dailyAssignments.find(a => a.activityDate === activityDate && a.country === row.country && a.conversationId === row.id);
-            if (!assignment || assignment.sourceVersion === automationSourceVersion(row)) continue;
+            if (!assignment || assignment.campaignExclusion || assignment.sourceVersion === automationSourceVersion(row)) continue;
             const job = s.jobs.find(j => j.id === assignment.jobId && j.automation);
             if (job && !job.automation.cancelledAt) job.sourceRecheckIds = [...new Set([...(job.sourceRecheckIds || []), row.id])];
           }
@@ -352,4 +352,41 @@ export async function runAutomationTick(store, evaluator, date = new Date()) {
   const execution = await startAutomationWorker(store, evaluator, candidates[0].id, date);
   if (execution) execution.completion.catch(error => console.error('Automatización Pulso:', error.code || error.name));
   return execution;
+}
+
+// Reconciliación explícita durante mantenimiento. Conservar la reserva y las
+// tareas para auditoría. No separar pares si algún modelo ya comenzó.
+export function deferUnstartedCampaigns(state, jobId, excluded, date = new Date()) {
+  const job = state.jobs.find(j => j.id === jobId);
+  if (!state.settings.evaluationMaintenance || !job?.automation || job.automation.cancelledAt
+    || !['queued', 'paused', 'retry_wait'].includes(job.status) || state.jobs.some(j => j.status === 'running'))
+    throw new AppError(409, 'La cola debe estar en mantenimiento y sin ejecuciones.', 'EVALUATION_RUNNING');
+  const tasks = state.tasks.filter(t => t.jobId === jobId);
+  const candidates = new Map(excluded.map(c => [c.id, c]));
+  const removed = new Set();
+  const timestamp = date.toISOString();
+  for (const row of state.dailyAssignments) {
+    const c = candidates.get(row.conversationId);
+    if (row.jobId !== jobId || row.campaignExclusion || !c || row.country !== c.country
+      || job.automation.activityDate !== row.activityDate || c.date !== row.activityDate
+      || !c.sourceDocumentHash || row.sourceVersion !== automationSourceVersion(c)
+      || !job.conversationIds.includes(c.id) || job.sourceRecheckIds?.includes(c.id)) continue;
+    const pair = tasks.filter(t => t.conversationId === c.id);
+    if (pair.length !== job.modelProfiles.length || !pair.length
+      || !job.modelProfiles.every(p => pair.some(t => t.profile.id === p.id))
+      || pair.some(t => t.status !== 'pending' || t.round !== 1 || t.automaticAttempts || t.evaluationId || t.error
+        || state.attempts?.some(a => a.taskId === t.id))) continue;
+    for (const task of pair) Object.assign(task, { status: 'deferred', deferredReason: 'campaign-only', deferredAt: timestamp });
+    row.campaignExclusion = { jobId, sourceVersion: row.sourceVersion, at: timestamp, reason: 'campaign-only' };
+    removed.add(c.id);
+  }
+  if (removed.size) {
+    job.originalConversationIds ??= [...job.conversationIds];
+    job.deferredConversationIds = [...new Set([...(job.deferredConversationIds || []), ...removed])];
+    job.conversationIds = job.conversationIds.filter(id => !removed.has(id));
+    job.caseCount = job.conversationIds.length;
+    job.total = tasks.filter(t => t.status !== 'deferred').length;
+    refreshAutomationJob(state, job, date);
+  }
+  return removed.size;
 }

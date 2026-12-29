@@ -1,3 +1,4 @@
+import { readCampaignDocuments } from './atom-s3-campaigns.js';
 import { activeDelivery, lotKey } from './atom-s3-calendar.js';
 import { countries as atomCountries } from './atom-s3-reader.js';
 import { zonedDayBounds } from './automation-source.js';
@@ -148,7 +149,7 @@ export class AtomReader {
     }
     // One catalog read per fetch, shared by all batches; keep former advisors
     // eligible so historical messages remain identifiable after reassignment.
-    const [agents] = rows.length ? await this.pool.query(`SELECT Nombre FROM ${a}`) : [[]];
+    const [agents] = rows.length ? await this.pool.query(`SELECT Nombre FROM ${a} WHERE JSON_EXTRACT(MetadatosJson, '$.paisS3') IS NULL`) : [[]];
     const agentNames = atomAgentNameIndex(agents);
     const conversations = rows.map(row => {
       const country = byCountry.get(Number(row.CodigoPais));
@@ -187,10 +188,11 @@ export class AtomReader {
     const { agents: a, conversations: c, countries: p } = this.tables;
     const where = advisorId === undefined ? '' : 'WHERE a.IdAsesor = ?';
     const [rows] = await this.pool.execute(`SELECT CAST(a.IdAsesor AS CHAR) AS id, a.Nombre AS name, a.IsActivo AS active,
-      GROUP_CONCAT(DISTINCT p.ISO_Code2 ORDER BY p.ISO_Code2) AS countries
+      COALESCE(GROUP_CONCAT(DISTINCT p.ISO_Code2 ORDER BY p.ISO_Code2),
+        JSON_UNQUOTE(JSON_EXTRACT(a.MetadatosJson,'$.paisS3'))) AS countries
       FROM ${a} a LEFT JOIN ${c} c ON c.IdAsesorActual = a.IdAsesor
       LEFT JOIN ${p} p ON p.CodigoPais = c.CodigoPais
-      ${where} GROUP BY a.IdAsesor, a.Nombre, a.IsActivo ORDER BY a.Nombre, a.IdAsesor`,
+      ${where} GROUP BY a.IdAsesor, a.Nombre, a.IsActivo, JSON_UNQUOTE(JSON_EXTRACT(a.MetadatosJson,'$.paisS3')) ORDER BY a.Nombre, a.IdAsesor`,
     advisorId === undefined ? [] : [advisorId]);
     return rows.map(row => ({ id: row.id, name: row.name, active: !!row.active, countries: row.countries?.split(',') ?? [] }));
   }
@@ -223,9 +225,13 @@ export class AtomReader {
       const lots = new Map(loads.map(row => [String(row.id), row.lot]));
       if (rows.some(row => lots.get(String(row.IdLoteIngesta)) !== lotKey(row.CountryCode, date)))
         throw new Error('ATOM_S3_LOTE_INCONSISTENTE');
-      return this.automationSource(date, countries, loads.map(row => ({
+      const excluded = await readCampaignDocuments(this.pool, this.tables, loads);
+      const source = this.automationSource(date, countries, loads.map(row => ({
         country: row.lot.split(':')[1], loadedAt: iso(row.loadedAt), empty: Number(row.total) === 0,
       })), rows);
+      source.excludedCampaigns = source.conversations.filter(c => excluded.has(c.sourceDocumentId));
+      source.conversations = source.conversations.filter(c => !excluded.has(c.sourceDocumentId));
+      return source;
     }
     const { start, end } = zonedDayBounds(date, timezone);
     // Activity is based on source messages, including chats that continued later.
@@ -327,7 +333,7 @@ export class AtomReader {
     const needle = normalizeSearchText(query);
     const byDocument = new Map(conversations.map(c => [c.sourceDocumentId, c]));
     const ids = [...byDocument.keys()];
-    const [agents] = await this.pool.query(`SELECT Nombre FROM ${this.tables.agents}`);
+    const [agents] = await this.pool.query(`SELECT Nombre FROM ${this.tables.agents} WHERE JSON_EXTRACT(MetadatosJson, '$.paisS3') IS NULL`);
     const agentNames = atomAgentNameIndex(agents);
     for (let offset = 0; offset < ids.length; offset += 1000) {
       const batch = ids.slice(offset, offset + 1000);

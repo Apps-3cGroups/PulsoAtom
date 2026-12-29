@@ -24,7 +24,9 @@ export async function mapCut(db, t, group, files, zone, aliases) {
     group.country,
   ]);
   if (country.length !== 1) throw new CutError('PAIS_NO_UNICO');
-  const agents = await query(db, 'SELECT IdAsesor AS id,Nombre FROM ' + t.agents + ' WHERE IsActivo=1');
+  const agents = await query(db, `SELECT IdAsesor AS id,Nombre FROM ${t.agents} WHERE IsActivo=1
+    AND (JSON_EXTRACT(MetadatosJson,'$.paisS3') IS NULL
+      OR JSON_UNQUOTE(JSON_EXTRACT(MetadatosJson,'$.paisS3'))=?)`, [group.country]);
   const channels = await query(
     db,
     'SELECT IdCanal AS id,Nombre,NombreOrigen FROM ' + t.channels + ' WHERE IsActivo=1',
