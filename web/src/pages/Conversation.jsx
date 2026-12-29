@@ -85,7 +85,7 @@ export default function Conversation() {
   const titles = { checklist: 'Checklist de la evaluación', models: 'Evaluaciones de los modelos', metrics: 'Métricas de la conversación', history: 'Historial de revisiones', flag: selectedFlag?.name || 'Detalle del flag' };
   return <div className="detail-page conversation-focus">
     <div className="breadcrumb-line"><Button type="text" size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate(returnTarget.to)}>{returnTarget.label}</Button><span>/</span><span>Conversación</span></div>
-    <PageHeading title={<><span className="visually-hidden">Asistente: </span>{c.agent.name}</>} description={<>Cliente: <strong>{c.client.name}</strong> · {countryLabel(c.country, c.countryName)} · {c.activityAt || c.startedAt ? clock.date(c.activityAt || c.startedAt) : dateText(c.date)} · {c.channel}</>} actions={<div className="conversation-heading-actions">
+    <PageHeading title={<><span className="visually-hidden">Asistente: </span>{c.agent.name}</>} description={<>{c.agent?.origin === 'last_response' && <strong>Última respuesta humana · </strong>}Cliente: <strong>{c.client.name}</strong> · {countryLabel(c.country, c.countryName)} · {c.activityAt || c.startedAt ? clock.date(c.activityAt || c.startedAt) : dateText(c.date)} · {c.channel}</>} actions={<div className="conversation-heading-actions">
       <Button icon={<ReadOutlined />} onClick={() => showChecklist(true)}>Checklist</Button>
       <Button icon={<BarChartOutlined />} onClick={() => setInspector('metrics')}>Métricas</Button>
       <Button icon={<ReadOutlined />} onClick={() => setInspector('models')}>Modelos</Button>

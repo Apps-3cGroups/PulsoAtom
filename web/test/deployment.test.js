@@ -76,18 +76,21 @@ test('Vite recarga el resumen sin barra final conservando fechas y subrutas conf
   }
 });
 
-test('PM2 mantiene web y API separados, con cwd Linux y solo PORT en env', () => {
+test('PM2 separa web, API y el único proceso de carga S3 con el mismo inicio que la API', () => {
   const require = createRequire(import.meta.url);
   const { apps } = require('../../ecosystem.config.js');
-  assert.equal(apps.length, 2);
-  assert.equal(new Set(apps.map(app => app.name)).size, 2);
-  assert.deepEqual(apps.map(app => app.cwd).sort(), ['/var/www/nodeapps/PulsoAtom/api', '/var/www/nodeapps/PulsoAtom/web']);
-  for (const app of apps) {
-    assert.equal(app.script, 'server.js');
-    assert.deepEqual(Object.keys(app.env), ['PORT']);
-    assert.ok(Number.isInteger(app.env.PORT) && app.env.PORT > 0 && app.env.PORT <= 65535);
-  }
-  assert.equal(new Set(apps.map(app => app.env.PORT)).size, 2);
+  assert.equal(apps.length, 3);
+  const byName = new Map(apps.map(app => [app.name, app]));
+  const api = byName.get('pulso-atom-api'), web = byName.get('pulso-atom-web'), worker = byName.get('pulso-atom-s3');
+  assert.equal(api.cwd, '/var/www/nodeapps/PulsoAtom/api');
+  assert.equal(web.cwd, '/var/www/nodeapps/PulsoAtom/web');
+  assert.equal(worker.cwd, api.cwd);
+  assert.equal(worker.instances, 1);
+  assert.equal(worker.script, 'scripts/atom-s3-daily.js');
+  assert.deepEqual(worker.env, { ATOM_S3_DAILY_FROM: '2026-12-29' });
+  assert.deepEqual(api.env, { PORT: 4001, ...worker.env });
+  assert.deepEqual(web.env, { PORT: 3000 });
+  for (const app of [api, web]) assert.equal(app.script, 'server.js');
 });
 
 test('la web abre PORT cuando PM2 importa el servidor mediante pm_exec_path', async t => {

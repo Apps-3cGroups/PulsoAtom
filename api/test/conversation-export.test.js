@@ -310,3 +310,18 @@ test('solo administración puede consultar y exportar contactos, sin aumentar la
     }
   } finally { await app.locals.conversationExports.close(); }
 });
+
+test('Excel distingue la última respuesta humana de la asignación oficial', async () => {
+  const state = incidentState(1, c => {
+    c.agent = { id: '4', name: 'Ana', origin: 'last_response' };
+    c.channel = 'Chat';
+  });
+  const { book } = await generated(state, { agent: '4' });
+  const sheet = book.worksheets[0];
+  assert.equal(value(sheet, 2, 'Asesor asignado'), null);
+  assert.equal(value(sheet, 2, 'ID asesor asignado'), null);
+  assert.equal(value(sheet, 2, 'Asesor de atención'), 'Ana');
+  assert.equal(value(sheet, 2, 'ID asesor de atención'), '4');
+  assert.equal(value(sheet, 2, 'Origen del asesor'), 'Última respuesta humana');
+  assert.equal(value(sheet, 2, 'Canal'), 'Chat');
+});
