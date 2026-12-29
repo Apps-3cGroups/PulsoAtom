@@ -6,7 +6,7 @@ import { priceCountries } from '../price-policy.js';
 
 const fields = { unit: 'codigo_unidad_negocio', code: 'codigo_producto_regional', localCode: 'codigo_producto',
   name: 'nombre_producto', presentation: 'presentacion', purchaseUnit: 'unidad_de_compra',
-  fractionUnit: 'unidad_de_fraccionamiento', price: 'precio_producto' };
+  fractionUnit: 'unidad_de_fraccionamiento', price: 'precio_producto', taxable: 'impuesto_obligatorio', thirdTax: 'admite_isv_tercera' };
 const literal = text => `'${text.replaceAll("'", "''")}'`;
 const stop = new Set(['de', 'del', 'el', 'la', 'los', 'las', 'con', 'para', 'por', 'un', 'una']);
 export function priceSearchTerms(name) {

@@ -47,7 +47,7 @@ function fixture(quote = 'FA21: atendemos de 7 am a 9 pm', country = 'HN') {
   let calls = 0;
   const run = async (options = {}) => {
     const outcome = await evaluateCurrentPrices({ check, conversation: c, journal, now: () => new Date(date),
-      lookup: async () => ({ products: [{ name: 'Xirmen 5 mg', unit: 'FA', code: '111', presentation: 'Frasco', purchaseUnit: '1', fractionUnit: '1', price: '100.00' }],
+      lookup: async () => ({ products: [{ name: 'Xirmen 5 mg', unit: 'FA', code: '111', presentation: 'Frasco', purchaseUnit: '1', fractionUnit: '1', price: '100.00', taxable: '0', thirdTax: '0' }],
         unit: 'FA', currency: 'HNL', truncated: false, requestId: 'price-query-test', checkedAt: date }),
       hoursLookup: async () => { calls++; return response; }, ...options });
     state.priceReviews = [outcome.result]; state.oneLakeQueries = journal.rows(); return outcome;

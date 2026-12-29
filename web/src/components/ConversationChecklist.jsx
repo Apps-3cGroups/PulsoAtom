@@ -13,7 +13,7 @@ import ProductConfusionEvidence from './ProductConfusionEvidence';
 import PriceVerificationEvidence from './PriceVerificationEvidence';
 import SubstitutionVerificationEvidence from './SubstitutionVerificationEvidence';
 import FapVerificationEvidence from './FapVerificationEvidence';
-import { conversationFapResult } from '../services/fapVerification';
+import { conversationFapResult, fapStatusLabel } from '../services/fapVerification';
 
 const resultLabel = v => v.result.integration === 'onelake-product' && !v.review
   ? v.result.status === 'no_evaluado' ? 'Producto pendiente de verificar' : v.result.value === 1 ? 'Confusión de producto confirmada' : 'Sin confusión confirmada'
@@ -25,7 +25,7 @@ const resultLabel = v => v.result.integration === 'onelake-product' && !v.review
   ? v.result.verification?.businessHours
     ? v.result.status === 'no_evaluado' ? 'Información pendiente de verificar' : v.result.value === 1 ? 'Diferencia en precio u horario' : 'Información verificada sin diferencias'
     : v.result.status === 'no_evaluado' ? 'Precio sin evaluar · consultar motivo' : v.result.value === 1 ? 'Diferencia contra precio actual' : 'Precio dentro de tolerancia'
-  : v.result.integration === 'fap' ? v.result.status === 'no_evaluado' ? 'Pendiente de verificación en FAP'
+  : v.result.integration === 'fap' ? v.result.status === 'no_evaluado' ? fapStatusLabel(v.result)
   : v.result.value === 1 ? 'Omisión confirmada en FAP' : v.result.verification?.checkedAt ? 'Registro verificado en FAP' : 'Sin faltante que verificar'
   : v.kind === 'refuted' ? 'Refutado por humano' : v.kind === 'human' ? 'Levantado por humano'
   : v.historicalAutomaticFlagVisible ? 'Coincidencia histórica de ambos modelos' : v.kind ? (v.dualDetected ? 'Detectado por ambos modelos' : 'Flag guardado')

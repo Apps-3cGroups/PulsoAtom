@@ -649,9 +649,11 @@ export class AtomHistoryStore {
     if (!this.base.readNavigation) return this.readWithConversations({ conversationIds: [id] });
     // A detail view needs the complete evidence for this conversation, never
     // the full portal history or an in-flight unscoped Atom read.
-    const [state, source] = await Promise.all([
+    const [state, source, openChecks] = await Promise.all([
       this.base.readNavigation([id]), this.reader.read({ conversationIds: [id] }),
+      this.fapShortagePilot?.readOpenChecks?.(id) || [],
     ]);
+    state.openFapChecks = openChecks;
     return this.attachFapVerification(this.attach(state, source));
   }
   async readExportConversations(conversationIds) {

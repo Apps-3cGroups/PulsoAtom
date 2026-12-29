@@ -12,8 +12,8 @@ export function migrateBusinessHoursCatalog(state, now = new Date().toISOString(
     version: item.version, snapshot: structuredClone(item), actor, createdAt: now });
   if (!state.catalogVersions.some(v => v.id === `${item.id}:${item.version}`)) save();
   Object.assign(item, {
-    definition: '1 si un precio explícito difiere del precio actual de OneLake en más de 0.01 en moneda local, para el mismo producto y presentación, o si una hora explícita de apertura o cierre difiere del horario general actual de una sucursal identificada.',
-    condition: 'Precios: producto y presentación identificados, sin promociones ni impuestos. Horarios: sucursal y país inequívocos, fuente actual tblSucursales.HoraApertura/HoraCierre. No infiere PM, jornadas nocturnas ni 24 horas; días, fechas, feriados y datos ambiguos quedan pendientes. Una diferencia comprobada activa el flag; una comprobación pendiente no equivale a información correcta.',
+    definition: '1 si un precio explícito difiere del precio final calculado con datos de OneLake en más de 0.01 en moneda local, para el mismo producto y presentación, o si una hora explícita de apertura o cierre difiere del horario general actual de una sucursal identificada.',
+    condition: 'Precios: producto y presentación identificados, con impuesto verificable por país y sin promociones. Horarios: sucursal y país inequívocos, fuente actual tblSucursales.HoraApertura/HoraCierre. No infiere PM, jornadas nocturnas ni 24 horas; días, fechas, feriados y datos ambiguos quedan pendientes. Una diferencia comprobada activa el flag; una comprobación pendiente no equivale a información correcta.',
     availability: priceAvailabilityReason, businessHoursPolicyVersion: BUSINESS_HOURS_POLICY_VERSION,
     version: Math.max(item.version, ...state.catalogVersions.filter(v => v.itemId === item.id).map(v => v.version)) + 1,
   });

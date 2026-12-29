@@ -2,7 +2,15 @@
 
 ## Alcance acordado
 
-El indicador de fase 2 `asistente_dio_info_incorrecta` compara precios explícitos del asistente humano o bot contra `catalogo_productos.precio_producto` actual de OneLake. No evalúa horarios, promociones ni impuestos. Se usa un precio por país para todas sus sucursales. La referencia puede haber cambiado desde la conversación: la interfaz lo indica expresamente.
+El indicador de fase 2 `asistente_dio_info_incorrecta` compara precios explícitos del asistente humano o bot contra el precio final calculado a partir de `catalogo_productos.precio_producto` de OneLake. Se usa la referencia actual del país para todas sus sucursales. La referencia puede haber cambiado desde la conversación. El módulo de horarios mantiene su propia evidencia para el mismo indicador.
+
+OneLake entrega una base y dos indicadores, sin una tarifa explícita. Pulso conserva el valor original. Solo compara automáticamente estos casos cuando `admite_isv_tercera = 0`.
+
+- Con `impuesto_obligatorio = 0`, se usa el precio publicado por OneLake sin recargo.
+- Con `impuesto_obligatorio = 1`, solo Guatemala (FG) tiene una regla habilitada. Se calcula el IVA general del 12 % y se redondea una vez al centavo. Es un cálculo de Pulso. La tarifa se contrastó con la [SAT](https://portal.sat.gob.gt/portal/descarga/1817/orientacion-legal-y-derechos-de-contribuyentes/11584/regimen-del-pequeno-contribuyente.pdf#page=17) y la base y el total con [FarmaValue](https://www.farmavalue.com/gt/products/5082-postinor-15-mg-1-tableta).
+- Los demás casos quedan sin evaluar hasta confirmar el precio final. Las promociones se excluyen. Las cifras de ventas y sustituciones no se usan como precios vigentes.
+
+Desde la API, `node scripts/reconcile-final-prices.js --capture` consulta los códigos vigentes y guarda la referencia en la tabla privada de la migración 016. El retroactivo exige una referencia de menos de una hora. `node scripts/reconcile-final-prices.js <id>` simula el lote y devuelve su huella. Con `--apply <huella>` confirma el mismo lote en una transacción. Se conserva la decisión previa en `priceCorrection`. Los mensajes, referencias operativas, versiones de evaluación, evidencias originales y horarios se mantienen intactos.
 
 Ambos importes se redondean a dos decimales con aritmética decimal. Una diferencia absoluta superior a 0.01 de la moneda local activa el flag; 0.01 exacto está dentro de tolerancia. No se recalculan precios por tableta, caja o frasco usando factores de fraccionamiento.
 

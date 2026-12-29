@@ -7,6 +7,9 @@ import { validFapSimilarityDecision } from './services/fap-product-similarity.js
 
 const hour = 3600000;
 const reasons = {
+  en_cola: 'La verificación está en cola. Actualiza la conversación en unos momentos.',
+  procesando: 'Pulso está verificando el faltante. Actualiza la conversación en unos momentos.',
+  reintento: 'La consulta anterior no se completó. Pulso tiene un reintento programado.',
   producto_contextual_por_revisar: 'Confirma el nombre o la presentación del producto antes de atribuir una omisión.',
   nombre_del_faltante_sin_identificar: 'Falta identificar un único producto para verificarlo en FA Procesos.',
   vinculo_de_fa_sin_verificar: 'Falta confirmar el vínculo entre el autor del mensaje y el usuario de FA Procesos.',
@@ -74,8 +77,8 @@ function proven(row, type, mappings, country) {
     && Date.parse(coverage.through) <= publishedThrough;
 }
 
-export function fapChecklistResult({ variable, conversation, evaluation, checks = [], mappings = [] }) {
-  const pending = reason => pendingFapResult(variable, conversation.country, reason);
+export function fapChecklistResult({ variable, conversation, evaluation, checks = [], openChecks = [], mappings = [] }) {
+  const pending = (reason, pendingCode = 'evaluacion_incompleta') => ({ ...pendingFapResult(variable, conversation.country, reason), pendingCode });
   if (!evaluation || evaluation.sourceHash !== sourceFingerprint(conversation)) {
     return pending('Hace falta una evaluación de la versión actual de la conversación antes de verificar FAP.');
   }
@@ -92,7 +95,7 @@ export function fapChecklistResult({ variable, conversation, evaluation, checks 
     cases: rows.map(row => {
       const confirmed = proven(row, type, mappings, conversation.country);
       const message = conversation.messages.find(m => m.id === row.messageId);
-      return { id: row.id, status: confirmed ? row.status : 'pendiente',
+      return { id: row.id, ...(!confirmed && { pendingCode: row.status === 'pendiente' ? row.reason : 'evidencia_desactualizada' }), status: confirmed ? row.status : 'pendiente',
         reason: confirmed ? row.policyVersion === 2 ? immediateFapReason(row.status)
           : `Verificación histórica dentro del plazo de 48 horas: ${row.status === 'registrado' ? 'registro confirmado' : 'omisión confirmada'}.`
           : pendingReason(row),
@@ -122,7 +125,7 @@ export function fapChecklistResult({ variable, conversation, evaluation, checks 
   const messageIds = [...new Set(positive.flatMap(c => c.result.evidence || []).map(e => e.messageId))];
   if (!messageIds.length) return pending('La detección del faltante todavía no tiene evidencia suficiente para verificar su registro.');
   const messages = conversation.messages.filter(m => messageIds.includes(m.id) && m.actor === 'humano');
-  if (messages.length !== messageIds.length) return pending('La verificación requiere identificar al asesor humano que informó el faltante.');
+  if (messages.length !== messageIds.length) return pending('La verificación requiere identificar al asesor humano que informó el faltante.', 'sin_asesor');
   const evaluationIds = new Set(cells.map(c => c.evaluationId).filter(Boolean));
   const rows = visibleFapChecks(checks.filter(row => row.type === type && row.conversationId === conversation.id
     && row.documentId === conversation.sourceDocumentId && row.sourceHash === evaluation.sourceHash
@@ -139,5 +142,12 @@ export function fapChecklistResult({ variable, conversation, evaluation, checks 
       : 'Los faltantes detectados tienen registros verificados en FA Procesos dentro de las 48 horas.', confirmed);
   }
   const unresolved = rows.find(row => !confirmed.includes(row));
-  return { ...pending(pendingReason(unresolved)), verification: verification(rows) };
+  const open = openChecks.find(check => check.conversationId === conversation.id && check.type === type
+    && check.sourceHash === evaluation.sourceHash && check.documentId === conversation.sourceDocumentId
+    && messageIds.includes(check.messageId) && evaluationIds.size === 2 && check.evaluationIds?.length === 2
+    && [...evaluationIds].every(id => check.evaluationIds.includes(id))
+    && !rows.some(r => r.messageId === check.messageId && r.origin === 'manual'));
+  const code = open?.stage || (unresolved ? unresolved.status === 'pendiente' ? unresolved.reason : 'evidencia_desactualizada'
+    : usable.length < 2 ? 'evaluacion_incompleta' : positive.length < 2 ? 'deteccion_sin_consenso' : 'sin_verificacion');
+  return { ...pending(reasons[code] || pendingReason(unresolved), code), verification: verification(rows) };
 }

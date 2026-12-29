@@ -222,3 +222,18 @@ test('optimized Resumen preserves external decisions and refreshes them without 
   row.status = 'omision_confirmada'; state.advisorMappings[0].version++;
   assert.equal((await read()).p1, 1);
 });
+
+test('FAP diferencia un bloqueo de un reintento real del par y mensaje vigentes', () => {
+  const { row, state, result } = fixture();
+  Object.assign(row, { status: 'pendiente', origin: 'automatic', reason: 'vinculo_de_fa_sin_verificar' });
+  assert.equal(result().result.pendingCode, row.reason);
+  assert.equal(result().result.verification.cases[0].pendingCode, row.reason);
+  state.openFapChecks = [{ ...row, stage: 'reintento', evaluationIds: ['otro', row.evaluationIds[1]] }];
+  assert.equal(result().result.pendingCode, row.reason);
+  state.openFapChecks = [{ ...row, stage: 'reintento' }];
+  assert.equal(result().result.pendingCode, 'reintento');
+  assert.equal(result().result.value, null);
+  state.openFapChecks = [];
+  state.fapShortageReviews = [];
+  assert.equal(result().result.pendingCode, 'sin_verificacion');
+});

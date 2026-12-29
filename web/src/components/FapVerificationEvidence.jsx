@@ -11,7 +11,7 @@ export default function FapVerificationEvidence({ result, clock, onShowMessage, 
     <p className="muted">La verificación automática parte del faltante detectado en esta conversación al terminar su evaluación. El resultado corresponde a los datos disponibles al consultar.</p>
     {cases.map(item => <div className="fap-verification-case" key={item.id}>
       <Tag color={item.status === 'registrado' ? 'green' : item.status === 'omision_confirmada' ? 'orange' : 'default'}>
-        {item.status === 'registrado' ? 'Sí registrado en FA Procesos' : item.status === 'omision_confirmada' ? 'Sin registro al consultar' : 'Pendiente de verificar'}
+        {item.status === 'registrado' ? 'Sí registrado en FA Procesos' : item.status === 'omision_confirmada' ? 'Sin registro al consultar' : fapStatusLabel(item, 'Pendiente de verificar')}
       </Tag>
       <p>{item.reason}</p>
       <Descriptions size="small" column={1}>
@@ -25,7 +25,7 @@ export default function FapVerificationEvidence({ result, clock, onShowMessage, 
         {item.branch && <Descriptions.Item label="Sucursal">{item.branch}</Descriptions.Item>}
         {item.enteredAt && <Descriptions.Item label="Fecha de registro">{clock.dateTime(item.enteredAt)}</Descriptions.Item>}
         <Descriptions.Item label="Faltante informado">{clock.dateTime(item.reportedAt)}</Descriptions.Item>
-        {item.checkedAt && <Descriptions.Item label="Verificado">{clock.dateTime(item.checkedAt)}{item.origin === 'automatic' ? ' · Automáticamente' : item.origin === 'manual' ? ' · Validación manual' : ''}</Descriptions.Item>}
+        {item.checkedAt && <Descriptions.Item label={item.status === 'pendiente' ? 'Último intento' : 'Verificado'}>{clock.dateTime(item.checkedAt)}{item.origin === 'automatic' ? ' · Automáticamente' : item.origin === 'manual' ? ' · Validación manual' : ''}</Descriptions.Item>}
       </Descriptions>
       <blockquote className="evidence-quote">{item.quote}</blockquote>
       <Button type="link" onClick={() => onShowMessage(item.messageId)}>Ver mensaje que originó la verificación</Button>

@@ -9,9 +9,10 @@ export const priceCountries = Object.freeze({
 });
 export const isPriceIndicator = id => id === PRICE_FLAG;
 export const supportsPriceIndicator = v => isPriceIndicator(v.id) && v.phase === 2 && v.type === 'Flag' && v.method === 'IA + código';
-export const priceOnlyAvailabilityReason = 'Comparación automática contra precio_producto actual de OneLake, al terminar la evaluación general. Tolerancia de 0.01 en moneda local; requiere producto y presentación identificados. No evalúa promociones, impuestos ni horarios.';
-export const priceAvailabilityReason = 'Verificación automática al terminar la evaluación general: precio_producto actual de OneLake (tolerancia de 0.01 en moneda local, mismo producto y presentación) y horario general actual de tblSucursales (país y sucursal identificados). Datos ambiguos quedan pendientes. Sin promociones, impuestos ni horarios especiales por día o feriado.';
+export const priceOnlyAvailabilityReason = 'Comparación automática contra precio final según producto y país de OneLake, al terminar la evaluación general. Tolerancia de 0.01 en moneda local; requiere producto y presentación identificados. No evalúa promociones ni horarios.';
+export const priceAvailabilityReason = 'Verificación automática al terminar la evaluación general: precio final según producto y país de OneLake (tolerancia de 0.01 en moneda local, mismo producto y presentación) y horario general actual de tblSucursales (país y sucursal identificados). Datos ambiguos quedan pendientes. Sin promociones ni horarios especiales por día o feriado.';
 export const priceReasons = {
+  precio_final_sin_confirmar: 'Falta confirmar el precio final con impuesto para este producto y país. Se omite la comparación.',
   pendiente: 'Pendiente de comparar los precios después de la evaluación general.',
   sin_precios: 'No se identificaron precios explícitos comparables en los mensajes del asistente.',
   producto_sin_identificar: 'Los modelos y el mensaje no identifican un único producto para este precio.',
