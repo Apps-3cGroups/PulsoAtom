@@ -66,9 +66,7 @@ export async function processDeposit({
   return report;
 }
 
-export async function daily({ check = false } = {}) {
-  const clock = deliveryClock();
-  if (!check && !clock.due) return;
+export function depositDatabase() {
   const options = atomDatabaseConfig();
   if (config.demo || !options) throw new CutError('FALTA_CONFIGURACION_ATOM');
   const t = atomTables(options.tables);
@@ -79,6 +77,13 @@ export async function daily({ check = false } = {}) {
     connection.user = process.env.ATOM_S3_WRITER_USER;
     connection.password = process.env.ATOM_S3_WRITER_PASSWORD;
   }
+  return { connection, t };
+}
+
+export async function daily({ check = false } = {}) {
+  const clock = deliveryClock();
+  if (!check && !clock.due) return;
+  const { connection, t } = depositDatabase();
   const db = await mysql.createConnection(connection);
   let source;
   try {

@@ -502,3 +502,72 @@ test('Lee únicamente lotes confirmados para el corte solicitado e informa lotes
   assert.equal(result.conversations.length, 1);
   assert.equal(result.conversations[0].id, '9');
 });
+
+import { mapAtomConversation } from '../src/atom.js';
+import { sourceFingerprint } from '../src/evaluation-context.js';
+import { attentionMetadata } from '../src/atom-s3-mapping.js';
+import { applyAttention } from '../src/atom-s3-attention.js';
+
+test('Última respuesta humana entre varios asesores, sin volver al anterior si hay duda', async (t) => {
+  const path = await fixture(t, [sample('a')]);
+  const [group] = (await preview([path])).values();
+  const chat = [...group.chats.values()][0];
+  const zone = 'America/El_Salvador';
+  const read = () => prepareCut(group, [part(0)], zone, {
+    agent: (name) => ({ Ana: 1, Luis: 2 })[name] ?? null,
+    channel: () => null,
+  }).rows[0];
+  assert.deepEqual(read().attention, { canal: 'test' });
+  for (const [i, origen] of ['Ana', 'Luis', 'Bot', 'Cliente'].entries())
+    chat.eventos.push({ ...chat.eventos[0], origen, actor: ['humano', 'humano', 'bot', 'cliente'][i],
+      horaLocal: '2026-12-01T12:00:0' + (i + 1) });
+  assert.deepEqual(read().attention, { canal: 'test', asesorId: 2 });
+  chat.eventos[2].origen = 'Duplicado';
+  assert.deepEqual(read().attention, { canal: 'test' });
+});
+
+test('La atención respeta asignación y canal oficiales y no cambia la huella evaluada', () => {
+  const row = { FechaInicioUtc: '2026-12-01T16:00:00Z', IdConversacion: 1 };
+  const read = () => mapAtomConversation(row, [{ TipoOrigen: 'text', DeOrigen: 'Luis', Texto: 'Hola',
+    FechaHoraUtc: row.FechaInicioUtc, IdEvento: 1 }], { code: 'HN' }, 'America/Tegucigalpa');
+  const original = read();
+  Object.assign(row, { AsesorAtencion: 'Luis', IdAsesorAtencion: 2, CanalS3: 'Chat' });
+  assert.deepEqual(read().agent, { id: '2', name: 'Luis', origin: 'last_response' });
+  assert.equal(read().channel, 'Chat');
+  assert.equal(sourceFingerprint(read()), sourceFingerprint(original));
+  Object.assign(row, { AsesorNombre: 'Ana', IdAsesorActual: 1, CanalNombre: 'Oficial' });
+  assert.deepEqual(read().agent, { id: '1', name: 'Ana' });
+  assert.equal(read().channel, 'Oficial');
+});
+
+test('Retroactivo solo de metadatos, idempotente, revierte conflictos y exige huella original', async () => {
+  const row = { external: 's', hash: 'hash', events: [[]], attention: { canal: 'Chat', asesorId: 2 } };
+  const cut = { rows: [row], zone: 'America/Tegucigalpa', files: [{ Key: 'test' }] };
+  const item = { external: 's', total: 1, hash: attentionMetadata(row, cut.zone).documento, lastId: 9 };
+  const log = [];
+  let changed = false;
+  const db = {
+    async execute(sql, args) {
+      if (sql.includes('FROM lots')) return [[{ expected: 1 }]];
+      if (sql.includes('FROM docs')) return [[item]];
+      assert.match(sql, /^UPDATE chats\s+SET MetadatosJson=/);
+      assert.match(sql, /FechaActualizacionUtc=FechaActualizacionUtc/);
+      assert.match(sql, /IdConversacion,IdDocumentoVigente/);
+      if (changed) return [{ affectedRows: 0 }];
+      item.previous = args[1];
+      return [{ affectedRows: 1 }];
+    },
+    beginTransaction: () => log.push('start'), rollback: () => log.push('rollback'), commit: () => log.push('commit'),
+  };
+  const run = () => applyAttention(db, { batches: 'lots', documents: 'docs', conversations: 'chats' }, [cut], '2026-12-29', () => true);
+  await run();
+  assert.deepEqual(JSON.parse(item.previous), { canal: 'Chat', documento: item.hash });
+  await run();
+  assert.deepEqual(log, ['start', 'commit']);
+  changed = true;
+  item.previous = null;
+  await assert.rejects(run, /CAMBIO_CONCURRENTE/);
+  assert.equal(log.at(-1), 'rollback');
+  item.hash = 'otro';
+  await assert.rejects(run, /HUELLA_NO_COINCIDE/);
+});

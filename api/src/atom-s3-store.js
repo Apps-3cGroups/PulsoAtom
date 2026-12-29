@@ -1,6 +1,6 @@
 import { lotKey } from './atom-s3-calendar.js';
 import mysql from 'mysql2/promise';
-import { CutError, channelDirectory, directory, digestCut, prepareCut } from './atom-s3-mapping.js';
+import { CutError, attentionMetadata, channelDirectory, directory, digestCut, prepareCut } from './atom-s3-mapping.js';
 
 export function atomTables(tables) {
   const names = { ...tables, batches: tables.batches || tables.documents.replace(/[^.]+$/, 'tblLotesIngesta') };
@@ -163,7 +163,7 @@ export async function publishCut(db, t, cut, bucket) {
           r.channelId,
           r.events[0][1],
           r.events.at(-1)[1],
-          JSON.stringify({ origen: 'atom-s3' }),
+          JSON.stringify({ origen: 'atom-s3', atencionS3: attentionMetadata(r, cut.zone) }),
         ]),
       );
       const byId = new Map((await lock()).map((r) => [r.external, r]));

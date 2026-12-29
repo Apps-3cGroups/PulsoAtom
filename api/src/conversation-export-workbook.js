@@ -20,6 +20,7 @@ const conversationColumns = columns([
   ['Fecha usada por el filtro', 24, 'yyyy-mm-dd'], ['Base de fecha', 20], ['Zona horaria', 27], dateColumn('Inicio local'), dateColumn('Última actividad local'), dateColumn('Inicio UTC'), dateColumn('Última actividad UTC'),
   ['Estado de conversación', 24], ['Estado de evaluación', 26], ['Ambos modelos completos', 26], ['Fuente modificada', 22],
   ['ID evaluación', 40], dateColumn('Evaluación UTC'), ['Enlace a Pulso', 32], dateColumn('Exportado UTC'),
+  ['ID asesor de atención', 23], ['Asesor de atención', 30], ['Origen del asesor', 30],
 ]);
 const customerColumns = columns([['Número de identidad', 25, '@'], ['Celular', 22, '@'], ['Correo electrónico', 40, '@']]);
 const flagColumns = columns([
@@ -80,10 +81,14 @@ export async function writeConversationWorkbook({ stream, conversations, metadat
       const url = new URL(`${metadata.basePath}/conversacion/${encodeURIComponent(c.id)}`, metadata.origin);
       for (const key of ['reviewSelection', 'modelProfileId']) if (metadata.query[key]) url.searchParams.set(key, metadata.query[key]);
       const link = { text: 'Abrir conversación', hyperlink: url.href };
-      const conversationValues = [String(c.id), c.sourceId || '', c.countryName, c.country, String(c.agent.id), c.agent.name, c.client.name, c.channel,
+      const inferred = c.agent.origin === 'last_response';
+      const identified = c.agent.id !== 'sin-asesor';
+      const conversationValues = [String(c.id), c.sourceId || '', c.countryName, c.country, inferred ? null : String(c.agent.id), inferred ? null : c.agent.name, c.client.name, c.channel,
         asDate(c.displayDate), c.dateBasis === 'started' ? 'Inicio' : 'Actividad / selección', timezone, localDate(c.startedAt, timezone), localDate(c.activityAt, timezone), asDate(c.startedAt), asDate(c.activityAt),
         c.sourceState || (c.completed ? 'Cerrada' : 'Abierta'), labels[c.evaluationStatus] || (c.evaluated ? 'Evaluada' : 'Pendiente'), yes(c.bothModelsComplete), yes(c.sourceChanged),
-        c.evaluation?.id || '', asDate(c.evaluation?.createdAt), link, asDate(metadata.generatedAt)];
+        c.evaluation?.id || '', asDate(c.evaluation?.createdAt), link, asDate(metadata.generatedAt),
+        identified ? String(c.agent.id) : null, identified ? c.agent.name : null,
+        inferred ? 'Última respuesta humana' : identified ? 'Asignación de Atom' : 'Sin identificar'];
       if (metadata.includeCustomer) conversationValues.push(c.customerData?.identity?.value ?? null,
         c.customerData?.mobile?.value ?? null, c.customerData?.email?.value ?? null);
       for (const v of marks) {

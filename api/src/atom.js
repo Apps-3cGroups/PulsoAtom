@@ -60,6 +60,13 @@ export function atomMessageActor(event, row = {}, agentNames) {
   return 'desconocido';
 }
 
+// No reutilizar datos de atención si Atom reemplaza el documento vigente.
+const sameDocument = "BINARY JSON_UNQUOTE(JSON_EXTRACT(c.MetadatosJson,'$.atencionS3.documento')) = BINARY d.Sha256";
+const attentionId = `CASE WHEN c.IdAsesorActual IS NULL AND ${sameDocument}
+  THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(c.MetadatosJson,'$.atencionS3.asesorId')) AS UNSIGNED) END`;
+const attentionColumns = `att.IdAsesor AS IdAsesorAtencion, att.Nombre AS AsesorAtencion,
+  CASE WHEN ${sameDocument} THEN JSON_UNQUOTE(JSON_EXTRACT(c.MetadatosJson,'$.atencionS3.canal')) END AS CanalS3`;
+
 export function mapAtomConversation(row, events, country, timezone, agentNames) {
   const startedAt = iso(row.FechaInicioUtc || row.FechaUltimaActividadUtc);
   const lastActivityAt = optionalIso(row.FechaUltimaActividadUtc);
@@ -86,7 +93,9 @@ export function mapAtomConversation(row, events, country, timezone, agentNames) 
     ingestionBatchId: row.IdLoteIngesta == null ? null : String(row.IdLoteIngesta),
     ingestionStartedAt: optionalIso(row.IngestaInicioUtc),
     country: country.code, countryName: country.name, sourceCountryCode: Number(row.CodigoPais),
-    agent: { id: row.IdAsesorActual == null ? 'sin-asesor' : String(row.IdAsesorActual), name: row.AsesorNombre || 'Sin asesor asignado' },
+    agent: row.IdAsesorActual == null && row.IdAsesorAtencion != null && row.AsesorAtencion
+      ? { id: String(row.IdAsesorAtencion), name: row.AsesorAtencion, origin: 'last_response' }
+      : { id: row.IdAsesorActual == null ? 'sin-asesor' : String(row.IdAsesorActual), name: row.AsesorNombre || 'Sin asesor asignado' },
     client: { name: row.ClienteNombre || 'Cliente', code: row.IdExternoAtom, phoneLast4: null },
     date: localDate(activityAt, timezone), activityDate: localDate(activityAt, timezone),
     startedDate: localDate(startedAt, timezone), startedAt,
@@ -95,7 +104,7 @@ export function mapAtomConversation(row, events, country, timezone, agentNames) 
     sourceUpdatedAt: row.FechaActualizacionUtc ? iso(row.FechaActualizacionUtc) : startedAt,
     endedAt: row.FechaFinUtc ? iso(row.FechaFinUtc) : activityAt,
     completed: !!row.FechaFinUtc,
-    channel: row.CanalNombre || 'Sin canal', topics: [], media: [...media], messages,
+    channel: row.CanalNombre || row.CanalS3 || 'Sin canal', topics: [], media: [...media], messages,
     sourceUrl: null, evaluationId: null,
   };
 }
@@ -119,7 +128,7 @@ export class AtomReader {
       const where = batch ? ` WHERE c.IdConversacion IN (${batch.map(() => '?').join(',')})` : '';
       const [countries] = await this.pool.query(`SELECT DISTINCT p.CodigoPais AS code, p.ISO_Code2 AS iso2, p.NombrePais AS name FROM ${p} p INNER JOIN ${c} c ON c.CodigoPais = p.CodigoPais INNER JOIN ${d} d ON d.IdDocumento = c.IdDocumentoVigente AND d.Estado = 'LISTO'${where} ORDER BY p.NombrePais`, batch);
       for (const country of countries) countryMap.set(String(country.code), country);
-      const [conversations] = await this.pool.query(`SELECT c.IdConversacion, c.IdExternoAtom, c.CodigoPais, c.IdAsesorActual, c.ClienteNombre, c.FechaInicioUtc, c.FechaFinUtc, c.FechaUltimaActividadUtc, c.FechaCreacionUtc, c.FechaActualizacionUtc, c.IdDocumentoVigente, c.EstadoOrigen, d.IdLoteIngesta, d.Sha256 AS DocumentoSha256, l.FechaInicioUtc AS IngestaInicioUtc, a.Nombre AS AsesorNombre, ch.Nombre AS CanalNombre FROM ${c} c INNER JOIN ${d} d ON d.IdDocumento = c.IdDocumentoVigente AND d.Estado = 'LISTO' LEFT JOIN ${this.tables.batches} l ON l.IdLoteIngesta = d.IdLoteIngesta LEFT JOIN ${a} a ON a.IdAsesor = c.IdAsesorActual LEFT JOIN ${ch} ch ON ch.IdCanal = c.IdCanal${where} ORDER BY c.FechaUltimaActividadUtc DESC, c.IdConversacion DESC`, batch);
+      const [conversations] = await this.pool.query(`SELECT c.IdConversacion, c.IdExternoAtom, c.CodigoPais, c.IdAsesorActual, c.ClienteNombre, c.FechaInicioUtc, c.FechaFinUtc, c.FechaUltimaActividadUtc, c.FechaCreacionUtc, c.FechaActualizacionUtc, c.IdDocumentoVigente, c.EstadoOrigen, d.IdLoteIngesta, d.Sha256 AS DocumentoSha256, l.FechaInicioUtc AS IngestaInicioUtc, a.Nombre AS AsesorNombre, ch.Nombre AS CanalNombre, ${attentionColumns} FROM ${c} c INNER JOIN ${d} d ON d.IdDocumento = c.IdDocumentoVigente AND d.Estado = 'LISTO' LEFT JOIN ${this.tables.batches} l ON l.IdLoteIngesta = d.IdLoteIngesta LEFT JOIN ${a} a ON a.IdAsesor = c.IdAsesorActual LEFT JOIN ${a} att ON att.IdAsesor = ${attentionId} LEFT JOIN ${ch} ch ON ch.IdCanal = c.IdCanal${where} ORDER BY c.FechaUltimaActividadUtc DESC, c.IdConversacion DESC`, batch);
       rows.push(...conversations);
     }
     const countryRows = [...countryMap.values()];
@@ -270,7 +279,8 @@ export class AtomReader {
     // domain filtering applies the exact same semantics as the legacy route.
     if (query.from) { where.push(`(${dateColumn} >= ? OR ${dateColumn} IS NULL)`); values.push(localMidnight(query.from, this.timezone)); }
     if (query.to) { where.push(`(${dateColumn} < ? OR ${dateColumn} IS NULL)`); values.push(localMidnight(nextDate(query.to), this.timezone)); }
-    if (query.agent) { where.push('c.IdAsesorActual = ?'); values.push(query.agent); }
+    if (query.agent === 'sin-asesor') where.push('COALESCE(c.IdAsesorActual, att.IdAsesor) IS NULL');
+    else if (query.agent) { where.push('COALESCE(c.IdAsesorActual, att.IdAsesor) = ?'); values.push(query.agent); }
     if (activeOnly) {
       const conditions = ["(c.FechaFinUtc IS NULL AND UPPER(TRIM(c.EstadoOrigen)) IN ('ABIERTO','REASIGNADO','REINGRESO'))"];
       for (const run of oneOffRuns(settings).filter(r => r.enabled && now.toISOString() >= r.ingestionFrom && now.toISOString() < r.expiresAt)) {
@@ -282,7 +292,7 @@ export class AtomReader {
     const [rows] = await this.pool.execute(`SELECT c.IdConversacion, c.IdExternoAtom, c.CodigoPais, c.IdAsesorActual,
       c.ClienteNombre, c.FechaInicioUtc, c.FechaFinUtc, c.FechaUltimaActividadUtc, c.FechaCreacionUtc,
       c.FechaActualizacionUtc, c.IdDocumentoVigente, c.EstadoOrigen, d.IdLoteIngesta, d.Sha256 AS DocumentoSha256,
-      l.FechaInicioUtc AS IngestaInicioUtc, a.Nombre AS AsesorNombre, ch.Nombre AS CanalNombre,
+      l.FechaInicioUtc AS IngestaInicioUtc, a.Nombre AS AsesorNombre, ch.Nombre AS CanalNombre, ${attentionColumns},
       p.ISO_Code2 AS CountryCode, p.NombrePais AS CountryName,
       CASE WHEN c.FechaUltimaActividadUtc IS NULL THEN (SELECT MAX(e.FechaHoraUtc) FROM ${e} e
         WHERE e.IdDocumento = c.IdDocumentoVigente AND e.TipoOrigen IN ('text','quickReply','interactive','template','file','call','geopoint')
@@ -290,7 +300,7 @@ export class AtomReader {
       FROM ${c} c INNER JOIN ${d} d ON d.IdDocumento = c.IdDocumentoVigente AND d.Estado = 'LISTO'
       INNER JOIN ${p} p ON p.CodigoPais = c.CodigoPais
       LEFT JOIN ${b} l ON l.IdLoteIngesta = d.IdLoteIngesta
-      LEFT JOIN ${a} a ON a.IdAsesor = c.IdAsesorActual LEFT JOIN ${ch} ch ON ch.IdCanal = c.IdCanal
+      LEFT JOIN ${a} a ON a.IdAsesor = c.IdAsesorActual LEFT JOIN ${a} att ON att.IdAsesor = ${attentionId} LEFT JOIN ${ch} ch ON ch.IdCanal = c.IdCanal
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ORDER BY c.FechaUltimaActividadUtc DESC, c.IdConversacion DESC`, values);
     const countriesById = new Map(rows.map(row => [row.CountryCode, { code: row.CountryCode, name: row.CountryName, sourceCode: row.CodigoPais }]));
@@ -337,7 +347,7 @@ export class AtomReader {
         const text = String(row.Texto || '').trim() || (type ? `[${type}]` : '');
         if (!conversation || matches.has(conversation.id) || !normalizeSearchText(text).includes(needle)) continue;
         matches.set(conversation.id, { id: String(row.IdEvento), text,
-          actor: atomMessageActor(row, { ClienteNombre: conversation.client.name, AsesorNombre: conversation.agent.name }, agentNames) });
+          actor: atomMessageActor(row, { ClienteNombre: conversation.client.name, AsesorNombre: conversation.agent.origin === 'last_response' ? null : conversation.agent.name }, agentNames) });
       }
     }
     return matches;

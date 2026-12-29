@@ -53,6 +53,11 @@ export function channelDirectory(rows, country, config) {
   return (value) => lookup.get(normalizeName(value)) ?? byName(value);
 }
 
+// La atribución pertenece únicamente al documento del que se extrajo.
+export function attentionMetadata(row, zone) {
+  return { ...row.attention, documento: digestCut([row.hash, zone]) };
+}
+
 export function prepareCut(group, files, zone, { agent, channel }) {
   const { start, end, toUtc } = clockFor(group.date, zone);
   if (!files.length || (group.emptyFiles ? group.emptyFiles !== files.length || group.chats.size : !group.chats.size))
@@ -67,11 +72,17 @@ export function prepareCut(group, files, zone, { agent, channel }) {
     }
     const customers = new Set(),
       authors = new Set();
+    // El lector ordena los eventos y aparta los empates. Una última respuesta
+    // ambigua invalida la atribución aunque conozcamos al asesor anterior.
+    let lastAdvisor = null;
     const events = chat.eventos.map((e) => {
       const role = { humano: 'ASESOR', bot: 'BOT', cliente: 'CLIENTE' }[e.actor];
       const advisor = role === 'ASESOR' ? agent(e.origen) : null;
       if (role === 'CLIENTE') customers.add(e.origen.trim());
-      if (role === 'ASESOR') authors.add(advisor);
+      if (role === 'ASESOR') {
+        authors.add(advisor);
+        lastAdvisor = advisor;
+      }
       const hasText = Boolean(e.texto?.trim());
       if (!hasText) stats.sinTexto++;
       return [
@@ -91,7 +102,12 @@ export function prepareCut(group, files, zone, { agent, channel }) {
     const channelId = channel(chat.canal);
     if (channelId == null) stats.sinCanal++;
     // USER identifica al autor del mensaje. La exportación no indica asignación ni cierre.
+    const canal = typeof chat.canal === 'string' ? chat.canal.trim() : '';
+    const attention = {};
+    if (lastAdvisor != null) attention.asesorId = lastAdvisor;
+    if (canal && !/[\x00-\x1f]/.test(canal)) attention.canal = canal;
     rows.push({
+      attention,
       external: chat.idExternoAtom,
       channelId,
       client: customers.size === 1 ? [...customers][0] : null,
