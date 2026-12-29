@@ -18,6 +18,7 @@ export async function verifyImmediateFap({ check, mapping, unit, repository, cou
     documentId: check.documentId, sourceHash: check.sourceHash, messageId: check.messageId,
     reportedAt: check.reportedAt, type: check.type, evaluationIds: check.evaluationIds, agreed: check.agreed === true,
     origin, policyVersion: FAP_POLICY_VERSION, similarityVersion: FAP_SIMILARITY_VERSION, country, checkedAt, deadline: null, status: 'pendiente',
+    ...(check.productContext ? { productContext: check.productContext } : {}),
     ...(adminId ? { adminId } : {}),
     scope: { unit, branch, regionalProductCode, productLookup: check.productName },
   };
@@ -71,6 +72,10 @@ export async function verifyImmediateFap({ check, mapping, unit, repository, cou
         ...(match.similarity ? { similarity: match.similarity } : {}) },
       report: { ...match, enteredAt }, scope: { ...outcome.scope, productName: match.product,
         regionalProductCode: match.regionalProductCode || regionalProductCode } });
+  } else if (origin === 'automatic' && ['short_name', 'spelling'].includes(check.productContext?.method)) {
+    // Approximate attribution may recover a verified registration. A negative
+    // search does not establish that the advisor omitted this product.
+    return pending('producto_contextual_por_revisar');
   } else if (!selection.candidates.length) {
     Object.assign(outcome, { status: 'omision_confirmada',
       flagId: Object.keys(fapIndicators).find(id => fapIndicators[id].type === check.type) });

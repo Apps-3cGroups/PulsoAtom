@@ -261,10 +261,13 @@ test('el cambio de origen antes de procesar invalida la comprobación en cola', 
 test('la recuperación reabre solo pendientes terminados y conserva decisiones y tareas en curso', async () => {
   const statements = [];
   const store = new FapShortagePilotStore({ async execute(sql, args) { statements.push({ sql, args }); return [{ affectedRows: 2 }]; } });
-  assert.equal(await store.recoverPendingAutomatic(reportedAt), 2);
+  assert.equal(await store.recoverPendingAutomatic(reportedAt, [{ id: 'test' }]), 2);
   assert.match(statements[0].sql, /completed_at IS NOT NULL AND c.lease_token IS NULL/);
   assert.match(statements[0].sql, /NOT EXISTS/);
-  assert.deepEqual(statements[0].args, [reportedAt]);
+  assert.deepEqual(statements[0].args, [JSON.stringify([{ id: 'test' }]), reportedAt, 0]);
+  assert.match(statements[0].sql, /c.payload = fresh.item/);
+  assert.match(statements[0].sql, /evaluationIds/);
+  assert.match(statements[0].sql, /productContextVersion/);
 });
 test('la recuperación de una evaluación regional completa no vuelve a inferir ni duplica comprobaciones', async () => {
   const f = fixture(ID, 'SV'), job = f.state.jobs.find(row => row.id === f.pair.jobId);
@@ -288,4 +291,17 @@ test('la recuperación de una evaluación regional completa no vuelve a inferir 
   assert.notEqual(newCheck.id, digest([newCheck.candidateId, newCheck.evaluationIds, 2]));
   assert.deepEqual(pages, ['', '123', '', '123']);
   assert.equal(f.state.evaluations.length, 2);
+});
+
+test('la simulación del retroactivo aplica los mismos filtros sin modificar la cola', async () => {
+  const store = new FapShortagePilotStore({ async execute(sql, args) {
+    assert.match(sql, /^SELECT COUNT/);
+    assert.doesNotMatch(sql, /UPDATE|INSERT|DELETE/);
+    assert.match(sql, /operational_refs/);
+    assert.match(sql, /manual/);
+    assert.equal(args.at(-1), 1);
+    return [[{ n: 1 }]];
+  } });
+  assert.equal(await store.recoverPendingAutomatic(reportedAt, [{ id: 'test' }], { preview: true, replay: true }), 1);
+  assert.equal(await store.recoverPendingAutomatic(reportedAt, []), 0);
 });

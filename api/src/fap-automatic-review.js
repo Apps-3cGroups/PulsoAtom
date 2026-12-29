@@ -1,6 +1,6 @@
 import { digest, selectedEvaluation, sourceFingerprint } from './evaluation-context.js';
 import { hasCompleteLocalModelPair, operationalConsensus } from './operational-evaluation.js';
-import { normalizeFapProductName, hasIdentifiedFapProductName } from './services/fap-product-name.js';
+import { resolveFapProduct } from './services/fap-product-context.js';
 import { fapIndicators } from './fap-indicators.js';
 import { FAP_POLICY_VERSION, fapCountryUnits } from './fap-policy.js';
 import { verifyImmediateFap } from './fap-immediate-review.js';
@@ -8,29 +8,6 @@ import { fapPilotWindow } from './fap-shortage-pilot.js';
 import { FAP_SIMILARITY_VERSION } from './services/fap-product-similarity.js';
 
 const shortageTypes = { faltante_no_manejado: 'no_manejado', faltante_agotado: 'agotado' };
-const hasName = (text, name) => ` ${text} `.includes(` ${name} `);
-
-function productMention(evaluations, messages, evidence) {
-  const requested = new Map();
-  for (const evaluation of evaluations) {
-    const result = evaluation.results.find(row => row.variableId === 'productos_solicitados' && row.status === 'evaluado' && !row.error);
-    if (!Array.isArray(result?.value)) continue;
-    for (const name of result.value) {
-      if (typeof name !== 'string' || name.length > 160 || !hasIdentifiedFapProductName(name)) continue;
-      const normalized = normalizeFapProductName(name);
-      if (normalized.length >= 3) requested.set(normalized, name.trim());
-    }
-  }
-  // Only send a name supported by the source. A reply without a product can
-  // use its nearby context when one requested name fits that context.
-  const explicit = normalizeFapProductName(evidence.text);
-  const direct = [...requested].filter(([name]) => hasName(explicit, name));
-  if (direct.length) return direct.length === 1 ? direct[0][1] : null;
-  const index = messages.indexOf(evidence);
-  const previous = messages.slice(Math.max(0, index - 5), index).map(row => normalizeFapProductName(row.text));
-  const nearby = [...requested].filter(([name]) => previous.some(text => hasName(text, name)));
-  return nearby.length === 1 ? nearby[0][1] : null;
-}
 
 export function enqueueFapAfterEvaluation(state, job, conversation) {
   if (!/^[A-Z]{2}$/.test(conversation.country || '') || !conversation.sourceDocumentId || job.demo
@@ -57,11 +34,12 @@ export function enqueueFapAfterEvaluation(state, job, conversation) {
       const candidateId = digest([`${conversation.id}:${messageId}:${type}`, evaluation.sourceHash]);
       const agreed = operationalConsensus(evaluation, result.variableId)?.detected === true
         && detections.every(cell => cell.result.evidence?.some(row => String(row.messageId) === messageId));
+      const product = resolveFapProduct(savedEvaluations, conversation.messages, evidence);
       checks.push({ id: digest([candidateId, evaluationIds, FAP_POLICY_VERSION, FAP_SIMILARITY_VERSION]), candidateId, conversationId: conversation.id,
         country: conversation.country, policyVersion: FAP_POLICY_VERSION, similarityVersion: FAP_SIMILARITY_VERSION,
         documentId: conversation.sourceDocumentId, sourceHash: evaluation.sourceHash, messageId,
         reportedAt: evidence.timestamp, type, evaluationIds, agreed,
-        productName: productMention(savedEvaluations, conversation.messages, evidence) });
+        productContextVersion: 1, productName: product?.name ?? null, productContext: product && { messageId: product.messageId, method: product.method } });
     }
   }
   if (!checks.length) return false;
@@ -91,7 +69,6 @@ export async function runAutomaticFapCheck({ check, reader, advisorMappings, rep
 
 export async function recoverAutomaticFap(store, now = new Date()) {
   const repository = store.fapShortagePilot, since = fapPilotWindow(now).from.toISOString();
-  await repository.recoverPendingAutomatic?.(since);
   if (!repository.readRecoveryConversationIds || !store.readFapRecoveryContext) return;
   let after = '';
   for (;;) {
@@ -103,6 +80,7 @@ export async function recoverAutomaticFap(store, now = new Date()) {
       const job = state.jobs.find(row => row.id === evaluation?.jobId);
       if (job && enqueueFapAfterEvaluation(state, job, conversation)) checks.push(...state.fapAutomaticChecks);
     }
+    if (checks.length) await repository.recoverPendingAutomatic?.(since, checks);
     await repository.queueAutomatic(checks);
     after = ids.at(-1);
   }

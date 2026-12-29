@@ -7,6 +7,7 @@ import { validFapSimilarityDecision } from './services/fap-product-similarity.js
 
 const hour = 3600000;
 const reasons = {
+  producto_contextual_por_revisar: 'Confirma el nombre o la presentación del producto antes de atribuir una omisión.',
   nombre_del_faltante_sin_identificar: 'Falta identificar un único producto para verificarlo en FA Procesos.',
   vinculo_de_fa_sin_verificar: 'Falta confirmar el vínculo entre el autor del mensaje y el usuario de FA Procesos.',
   ventana_abierta: 'El plazo de 48 horas para registrar el faltante sigue abierto.',
