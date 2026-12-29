@@ -12,7 +12,7 @@ export function automationMonitor(state, activityDate) {
   const date = activityDate || runtime.activityDate || previousDate(automationClock(new Date(), configuration.timezone).date);
   const day = runtime.days?.[date];
   const countries = runtime.activityDate !== date && day?.countries ? day.countries : configuration.countries;
-  const assignments = (state.dailyAssignments || []).filter(a => a.activityDate === date);
+  const assignments = (state.dailyAssignments || []).filter(a => a.activityDate === date && !a.campaignExclusion);
   const rows = countries.map(country => {
     const selected = assignments.filter(a => a.country === country.code);
     const tasks = selected.flatMap(a => (state.tasks || []).filter(t => t.jobId === a.jobId && t.conversationId === a.conversationId && t.status !== 'deferred'));
