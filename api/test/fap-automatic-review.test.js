@@ -125,3 +125,18 @@ test('un trabajador retoma automáticamente las consultas que estaban guardadas 
     assert.equal(writes[0].reason, 'vinculo_de_fa_sin_verificar');
   } finally { await worker.stop(); }
 });
+
+test('la falta de resultados con una abreviatura o variante ortográfica no prueba una omisión', async () => {
+  for (const method of ['short_name', 'spelling']) {
+    const f = fixture();
+    const context = { messageId: '300', method };
+    await f.execute({ check: { ...check, productContext: context },
+      lookup: async ({ input }) => ({ requestId: 'id', complete: true, from: reportedAt, through: input.checkedAt, matches: [] }) });
+    assert.equal(f.writes[0].status, 'pendiente');
+    assert.equal(f.writes[0].reason, 'producto_contextual_por_revisar');
+    assert.deepEqual(f.writes[0].productContext, context);
+    assert.equal(f.writes[0].flagId, undefined);
+    await f.execute({ check: { ...check, productContext: context } });
+    assert.equal(f.writes[1].status, 'registrado');
+  }
+});

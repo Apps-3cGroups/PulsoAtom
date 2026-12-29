@@ -49,22 +49,41 @@ export class FapShortagePilotStore {
       VALUES ${data.map(() => '(?, ?, UTC_TIMESTAMP(3))').join(', ')}`, data.flat());
   }
 
-  async recoverPendingAutomatic(since) {
-    // Revisit unresolved work after a policy, country configuration or mapping
-    // change. Preserve completed decisions and leave in-flight leases alone.
-    const [result] = await this.pool.execute(`UPDATE fap_automatic_checks c
-      SET c.completed_at = NULL, c.lease_token = NULL, c.attempts = 0, c.available_at = UTC_TIMESTAMP(3)
+  async recoverPendingAutomatic(since, checks, { replay = false, preview = false } = {}) {
+    if (!checks.length) return 0;
+    // INSERT IGNORE alone keeps the original (possibly empty) product. Refresh
+    // only work reconstructed from the selected pair, under the original ID.
+    // The queue row, review and source must still agree at update time.
+    const action = preview ? 'SELECT COUNT(*) AS n FROM' : 'UPDATE';
+    const update = preview ? '' : 'SET c.payload = fresh.item, c.completed_at = NULL, c.attempts = 0, c.available_at = UTC_TIMESTAMP(3)';
+    const [result] = await this.pool.execute(`${action} fap_automatic_checks c
+      JOIN JSON_TABLE(?, '$[*]' COLUMNS (
+        id CHAR(64) CHARACTER SET ascii PATH '$.id',
+        item JSON PATH '$'
+      )) fresh ON fresh.id = c.id
+      JOIN fap_shortage_reviews r ON r.conversation_id = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.conversationId'))
+        AND r.source_hash = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.sourceHash'))
+        AND JSON_EXTRACT(r.payload, '$.candidateId') = JSON_EXTRACT(c.payload, '$.candidateId')
+      JOIN operational_refs current_ref ON current_ref.id = r.conversation_id
+        AND JSON_CONTAINS(JSON_EXTRACT(fresh.item, '$.evaluationIds'), JSON_EXTRACT(current_ref.payload, '$.evaluationId'))
+      ${update}
       WHERE c.completed_at IS NOT NULL AND c.lease_token IS NULL
         AND JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.reportedAt')) >= ?
-        AND EXISTS (SELECT 1 FROM fap_shortage_reviews r WHERE r.conversation_id = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.conversationId'))
-          AND r.source_hash = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.sourceHash'))
-          AND JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.candidateId')) = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.candidateId'))
-          AND JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.status')) = 'pendiente')
-        AND NOT EXISTS (SELECT 1 FROM fap_shortage_reviews r WHERE r.conversation_id = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.conversationId'))
-          AND r.source_hash = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.sourceHash'))
-          AND JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.candidateId')) = JSON_UNQUOTE(JSON_EXTRACT(c.payload, '$.candidateId'))
-          AND JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.status')) <> 'pendiente')`, [since]);
-    return result.affectedRows;
+        AND JSON_EXTRACT(r.payload, '$.origin') = 'automatic'
+        AND JSON_EXTRACT(r.payload, '$.status') = 'pendiente'
+        AND JSON_EXTRACT(r.payload, '$.evaluationIds') = JSON_EXTRACT(fresh.item, '$.evaluationIds')
+        AND JSON_EXTRACT(c.payload, '$.evaluationIds') = JSON_EXTRACT(fresh.item, '$.evaluationIds')
+        AND JSON_EXTRACT(c.payload, '$.sourceHash') = JSON_EXTRACT(fresh.item, '$.sourceHash')
+        AND JSON_EXTRACT(c.payload, '$.candidateId') = JSON_EXTRACT(fresh.item, '$.candidateId')
+        AND JSON_EXTRACT(c.payload, '$.documentId') = JSON_EXTRACT(fresh.item, '$.documentId')
+        AND JSON_EXTRACT(c.payload, '$.agreed') = JSON_EXTRACT(fresh.item, '$.agreed')
+        AND (? = 0 OR JSON_EXTRACT(c.payload, '$.productContextVersion') IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM fap_shortage_reviews other WHERE other.conversation_id = r.conversation_id
+          AND other.source_hash = r.source_hash
+          AND JSON_EXTRACT(other.payload, '$.candidateId') = JSON_EXTRACT(r.payload, '$.candidateId')
+          AND (JSON_EXTRACT(other.payload, '$.status') <> 'pendiente' OR JSON_EXTRACT(other.payload, '$.origin') = 'manual'))`,
+    [JSON.stringify(checks), since, Number(replay)]);
+    return preview ? Number(result[0].n) : result.affectedRows;
   }
 
   async readRecoveryConversationIds(since, after = '') {

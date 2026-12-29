@@ -56,3 +56,13 @@ El código elimina la espera y admite todos los países con alcance confirmado y
 ## Criterio de salida
 
 Confirmar país/unidad con evidencia real, completar las pruebas del alcance modificado, desplegar la revisión exacta y comprobar el procesamiento de una conversación regional. No se requiere una aprobación adicional para el cambio ya solicitado; sí acceso autenticado para consultar la fuente.
+
+## Identificación por contexto y retroactivo de FAP
+
+El proceso busca los nombres extraídos por los dos modelos en el texto disponible hasta el mensaje del faltante. La evidencia directa tiene prioridad. Para el contexto anterior se corta ante un archivo nuevo, cambio explícito de solicitud, bienvenida del bot o pausa superior a dos horas entre mensajes. Si hay varios productos se requiere una elección clara. Una posible abreviatura o variante ortográfica sin registro equivalente requiere revisión. El motor conserva el ID del mensaje de respaldo y el método en la comprobación.
+
+Las reglas comunes de productos, agotado y producto no manejado se incluyen al preparar nuevos lotes. Una instrucción específica del portal conserva prioridad. Las decisiones previas de los modelos y sus instrucciones congeladas permanecen intactas.
+
+Desde la carpeta `api`, con las conexiones de Pulso y Atom configuradas, ejecutar `node scripts/replay-pending-fap.js` para simular la recuperación. Revisar `queuedOrEligible` para conocer la cantidad elegible después de comprobar la referencia vigente. Para aplicar, ejecutar `node scripts/replay-pending-fap.js --apply`. Cada lote vuelve a verificar las condiciones al escribir. La ventana corresponde a los siete días de retención de FAP. Se excluyen revisiones manuales, conclusiones, trabajo en curso y casos ya actualizados por esta versión del retroactivo.
+
+El comando actualiza únicamente la cola de FAP. El trabajador del servidor valida la fuente y los vínculos, guarda la revisión y registra cada consulta en el historial de OneLake. Comprobar el cierre de los elementos en `fap_automatic_checks`, las decisiones en `fap_shortage_reviews` y las consultas en `onelake_flag_queries`. Comparar las evaluaciones por ID y contenido antes y después de la ejecución. Si un producto no se puede atribuir, falta consenso o la consulta es incompleta, el resultado sigue pendiente.

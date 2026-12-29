@@ -60,11 +60,19 @@ export function automationConfiguration(settings = {}, countries = [], registry)
   return result;
 }
 
+// Applied when building a NEW job. The job stores its own frozen item prompts
+// for both providers, including any explicit per-item override from the portal.
+const shortageDefaults = {
+  productos_solicitados: 'Extrae por separado cada producto pedido por el cliente. Conserva marca, concentración y presentación literales. Evita duplicar una presentación con su nombre corto. Excluye sucursales, referencias genéricas y alternativas que solo sugirió el asesor.',
+  faltante_agotado: 'Identifica el producto de la solicitud y cita el mensaje que confirma que no hay existencias en la sucursal consultada, aunque después ofrezcan conseguirlo. No exige una queja. Inventario parcial, traslado o demora sin confirmación de falta de existencias no bastan. Si hay evidencia suficiente de ausencia del evento usa 0. Reserva no_evaluado para contexto insuficiente.',
+  faltante_no_manejado: 'Exige que el asesor indique que la compañía no comercializa el producto o la presentación expresamente solicitada. Cita ese mensaje aunque después ofrezca otra opción. Excluye falta temporal de stock, venta solo por caja, ausencia de sucursales y pedidos genéricos de alternativas. Con contexto suficiente y evento ausente usa 0.',
+};
+
 export function runtimeConfiguration(configuration) {
   return Object.fromEntries(AUTOMATION_MODELS.map(id => [id, {
     promptText: configuration.prompts.mode === 'shared' ? configuration.prompts.shared : configuration.prompts.byModel[id],
     timeoutMs: configuration.timeoutMs[id],
-    itemPrompts: Object.fromEntries(Object.entries(configuration.prompts.byItem || {}).filter(([, p]) => p.mode !== 'inherit').map(([key, p]) => [key, p.mode === 'shared' ? p.shared : p.byModel[id]])),
+    itemPrompts: { ...shortageDefaults, ...Object.fromEntries(Object.entries(configuration.prompts.byItem || {}).filter(([, p]) => p.mode !== 'inherit').map(([key, p]) => [key, p.mode === 'shared' ? p.shared : p.byModel[id]])) },
   }]));
 }
 

@@ -18,6 +18,7 @@ const reasons = {
   codigo_de_registro_no_disponible: 'El registro carece de código de faltante.',
   sucursal_del_registro_sin_verificar: 'El registro carece de sucursal confirmada.',
   nombre_sin_coincidencia: 'La búsqueda por nombre no encontró registros para confirmar.',
+  producto_contextual_por_revisar: 'Confirma el nombre o la presentación del producto antes de atribuir una omisión.',
   nombre_del_faltante_sin_identificar: 'Las evaluaciones guardadas no identifican un único producto para el mensaje.',
   coincidencia_automatica_por_revisar: 'Hay coincidencias en OneLake. Confirma el producto y el registro desde la conversación.',
   ventana_abierta: 'El plazo de 48 horas sigue abierto.',
