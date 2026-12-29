@@ -1,4 +1,11 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { AppError } from '../errors.js';
+
+// Bound every subrequest of a recovery attempt without changing the model
+// snapshot or the timeouts of concurrent daily evaluations.
+const budgets = new AsyncLocalStorage();
+export const withGatewayBudget = (remainingMs, work) => budgets.run(remainingMs, work);
+const remainingMs = () => budgets.getStore()?.() ?? Infinity;
 
 // This is a backend-only transport. No provider URL returned by the catalog is
 // ever used as a network destination: requests always go through the Gateway.
@@ -92,12 +99,13 @@ export class GatewayApiClient {
   }
   async #request(path, options = {}, upstreamOperation) {
     if (!this.configured) throw new AppError(503, 'Falta configurar la conexión y la identidad de Pulso en el Gateway.', 'AI_CONFIGURATION');
+    const timeout = Math.min(this.timeoutMs + 5000, remainingMs());
     let response;
     try {
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         ...options,
         // Do not forward a shared Gateway token to redirect destinations.
-        redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs + 5000),
+        redirect: 'error', signal: AbortSignal.timeout(timeout),
         headers: { 'X-Gateway-Token': this.#token, 'Content-Type': 'application/json', Accept: 'application/json' },
       });
     } catch {
@@ -122,7 +130,7 @@ export class GatewayApiClient {
     }
     const envelope = await this.#request(`/v1/tools/${encodeURIComponent(toolKey)}/invoke`, {
       method: 'POST',
-      body: JSON.stringify({ method, path, query, body, timeout_ms: this.timeoutMs,
+      body: JSON.stringify({ method, path, query, body, timeout_ms: Math.min(this.timeoutMs, remainingMs()),
         portal_key: this.portalKey, caller: { source: this.portalKey, mode: 'portal', operation } }),
     }, `${method} ${path}`);
     if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)

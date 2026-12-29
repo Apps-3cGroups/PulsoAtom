@@ -362,7 +362,7 @@ function updateJob(state, id, finished, selectedTaskIds) {
     job.status = 'interrupted'; job.finishedAt = now();
   }
 }
-export async function processTask(store, registry, job, task, conversation, catalog, attemptStore = store) {
+export async function processTask(store, registry, job, task, conversation, catalog, attemptStore = store, runModel = invoke => invoke()) {
   if (!conversation || task.context.sourceHash !== sourceFingerprint(conversation)) throw new AppError(409, 'El contenido de Atom cambió. Crea una nueva muestra.', 'SOURCE_CHANGED');
   const currentContext = jobEvaluationContext(conversation, catalog, job, task.profile.id);
   if (currentContext.promptHash !== task.context.promptHash || currentContext.rulesVersion !== task.context.rulesVersion) throw new AppError(409, 'Las instrucciones cambiaron. Crea una nueva ejecución.', 'PROMPT_CHANGED');
@@ -391,11 +391,11 @@ export async function processTask(store, registry, job, task, conversation, cata
       const started = Date.now();
       let attemptMetadata = {};
       try {
-        const response = await profile.evaluator.evaluate(conversation, pending, {
+        const response = await runModel(() => profile.evaluator.evaluate(conversation, pending, {
           validationErrors: itemErrors.map(({ variableId, rules }) => ({ variableId, rules })),
           promptText: task.context.modelPromptHash ? job.promptSnapshot.profiles[profile.id]?.promptText : undefined,
           itemPrompts: task.context.modelPromptHash ? job.promptSnapshot.profiles[profile.id]?.itemPrompts : undefined,
-        });
+        }));
         if (!Array.isArray(response.results) || response.results.some(r => !pending.some(v => v.id === r.variableId)) || new Set(response.results.map(r => r.variableId)).size !== response.results.length) throw new AppError(502, 'Resultado estructurado incompleto o duplicado.', 'INVALID_AI_RESULT');
         // Audit only the output channel used by this attempt. Never retain raw
         // model output or mix channel metadata into equivalence/protocol hashes.
