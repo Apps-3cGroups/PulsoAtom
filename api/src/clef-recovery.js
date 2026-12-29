@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { automationSourceVersion, countryCanRun, fingerprint } from './automation-configuration.js';
-import { previousDate } from './daily-activity.js';
+import { recoveryWindow, S3_TIMEZONE } from './atom-s3-calendar.js';
+import { withGatewayBudget } from './services/gatewayApiClient.js';
 import { supportsAiVariable } from './evaluator.js';
 import { jobEvaluationContext, processTask } from './evaluation-service.js';
 import { asRegistry } from './model-registry.js';
@@ -19,20 +20,20 @@ class Exclude extends Error {}
 export function idleForRecovery({ settings, jobs, tasks, dailyAssignments }, now) {
   const config = settings.automation;
   const runtime = settings.automationRuntime;
-  if (settings.evaluationMaintenance || !config?.enabled || config.paused || config.timezone !== 'America/Tegucigalpa') return false;
-  const local = new Date(+now - 6 * 3600000).toISOString();
-  const time = local.slice(11, 16);
-  const day = previousDate(local.slice(0, 10));
-  const age = +now - Date.parse(runtime?.lastSuccessfulDetectionAt);
-  if (time < '02:00' || time >= '17:40' || time < config.time || runtime?.activityDate !== day
-    || !(age >= 0 && age <= 180000) || runtime.alerts?.some(a => a.id === 'source-unavailable' && !a.resolvedAt)) return false;
+  if (settings.evaluationMaintenance || !config?.enabled || config.paused || config.timezone !== S3_TIMEZONE) return false;
+  const window = recoveryWindow(now, config.time);
+  if (!window || runtime?.activityDate !== window.activityDate) return false;
+  const detectedAt = Date.parse(runtime.lastSuccessfulDetectionAt);
+  const age = window.detectionReference - detectedAt;
+  if (!(detectedAt >= window.detectionStartAt && age >= 0 && age <= 180000) || runtime.alerts?.some(a => a.id === 'source-unavailable' && !a.resolvedAt)) return false;
   if (jobs.some(j => ['running', 'queued', 'retry_wait'].includes(j.status)
     || (j.automation && j.status === 'interrupted') || j.sourceRecheckIds?.length)) return false;
   const automatic = new Set(jobs.filter(j => j.automation && !j.automation.cancelledAt).map(j => j.id));
   if (tasks.some(t => automatic.has(t.jobId) && open.has(t.status))) return false;
   const counts = new Map();
-  for (const a of dailyAssignments) if (a.activityDate === day && !a.campaignExclusion) counts.set(a.country, (counts.get(a.country) || 0) + 1);
+  for (const a of dailyAssignments) if (a.activityDate === window.activityDate && !a.campaignExclusion) counts.set(a.country, (counts.get(a.country) || 0) + 1);
   return config.countries.filter(c => c.enabled && !c.paused).every(c => {
+    if (window.requiresLoads && !runtime.loads?.some(load => load.country === c.code)) return false;
     const n = runtime.availability?.[c.code];
     return Number.isInteger(n) && (counts.get(c.code) || 0) >= Math.min(n, c.dailyLimit);
   });
@@ -112,7 +113,7 @@ export async function recoverOne(store, evaluator, row, refresh, now = () => new
     ...worker,
     readWithConversations: options => store.reader.read(options),
     transaction: publish => worker.transaction(state => {
-      if (state.jobs.some(j => ['running', 'queued', 'retry_wait'].includes(j.status)) || !countryCanRun(state.settings, row.country, now())) throw new Defer();
+      if (+now() >= deadline || state.jobs.some(j => ['running', 'queued', 'retry_wait'].includes(j.status)) || !countryCanRun(state.settings, row.country, now())) throw new Defer();
       const current = recoveryInputs(state, row, chat);
       if (current.version !== version) throw new Exclude('changed_before_commit');
       if (staging.attempts.length !== 1 || staging.attempts[0].profileId !== current.task.profile.id
@@ -131,14 +132,30 @@ export async function recoverOne(store, evaluator, row, refresh, now = () => new
     }),
   };
   const queue = await store.readAutomationState();
-  if (!idleForRecovery(queue, now()) || !countryCanRun(queue.settings, row.country, now()) || await store.reader.ingestionBusy()) throw new Defer();
+  if (await store.reader.ingestionBusy()) throw new Defer();
+  const start = now();
+  if (!idleForRecovery(queue, start) || !countryCanRun(queue.settings, row.country, start)) throw new Defer();
   if (!sameAssignment(queue, row)) throw new Exclude('assignment_changed');
-  await processTask(publishing, registry, job, next, chat, catalog, { transaction: fn => fn(staging) });
+  const { deadline } = recoveryWindow(start, queue.settings.automation.time);
+  const remaining = () => {
+    const ms = deadline - now().getTime();
+    if (ms < 1000) throw new Defer();
+    return ms;
+  };
+  remaining();
+  try {
+    await processTask(publishing, registry, job, next, chat, catalog, { transaction: fn => fn(staging) },
+      invoke => withGatewayBudget(remaining, invoke));
+  } catch (error) {
+    // A timeout at the morning cutoff is a pause, not a failed attempt.
+    remaining();
+    throw error;
+  }
 }
 
 // A nonblocking, connection-scoped lock serializes PM2 instances. It is not
 // the application write lock. A restart releases it and leaves the row waiting.
-export async function runRecovery(store, evaluator, refresh) {
+export async function runRecovery(store, evaluator, refresh, now) {
   const db = await store.base.pool.getConnection();
   let locked = false;
   try {
@@ -152,7 +169,7 @@ export async function runRecovery(store, evaluator, refresh) {
     const row = typeof item.selection === 'string' ? JSON.parse(item.selection) : item.selection;
     try {
       if (!row || row.tid !== item.task_id || (row.incident === incident) !== (item.state === 'gateway_wait')) throw new Exclude('invalid_selection');
-      await recoverOne(store, evaluator, row, refresh);
+      await recoverOne(store, evaluator, row, refresh, now);
     } catch (error) {
       const deferred = error instanceof Defer;
       const review = error instanceof Exclude || (!deferred && item.attempts >= 2);

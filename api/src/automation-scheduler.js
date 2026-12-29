@@ -1,4 +1,4 @@
-import { activeDelivery, S3_START_TIME } from './atom-s3-calendar.js';
+import { detectionStart } from './atom-s3-calendar.js';
 import { evaluationHooks } from './evaluation-hooks.js';
 import { randomUUID } from 'node:crypto';
 import { AppError, databaseError } from './errors.js';
@@ -277,7 +277,7 @@ export async function runAutomationTick(store, evaluator, date = new Date()) {
   const clock = automationClock(date, config.timezone);
   const activityDate = previousDate(clock.date);
   const runtime = state.settings.automationRuntime || {};
-  const detectionTime = activeDelivery(clock.date) && config.time < S3_START_TIME ? S3_START_TIME : config.time;
+  const detectionTime = detectionStart(clock.date, config.time);
   if (clock.time >= detectionTime && (!runtime.lastDetectionAt || date.getTime() - Date.parse(runtime.lastDetectionAt) >= config.pollSeconds * 1000)) {
     // Claim a detection interval under the same lock used to reserve quota.
     const settingsTransaction = store.settingsTransaction ? fn => store.settingsTransaction(fn) : fn => store.transaction(s => fn(s.settings));

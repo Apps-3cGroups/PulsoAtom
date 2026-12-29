@@ -72,7 +72,11 @@ Validación de esta entrega: 46 pruebas de API, 8 pruebas web y compilación de 
 
 La migración 015 crea una cola vacía. El proceso solo lee las tareas seleccionadas previamente en Pulso y nunca agrega conversaciones por fecha. En producción la API toma una tarea a la vez con un bloqueo de MySQL compartido entre instancias. Al reiniciar, las tareas sin publicar siguen pendientes.
 
-La recuperación puede iniciar entre las 02:00 y las 17:40 de Honduras, después del horario configurado para la evaluación diaria. Requiere una detección reciente, cupos del día cubiertos según disponibilidad, cola ordinaria libre y ausencia de cargas activas o recientes en Atom. Se respeta la pausa de la automatización y del país. Una llamada ya enviada puede terminar mientras se detecta trabajo nuevo.
+Con S3, el servidor inicia la recuperación de Clef y Gemma en el siguiente ciclo disponible al terminar la cola diaria, incluidos sus reintentos. Requiere una carga confirmada por cada país habilitado y sin pausa (un archivo vacío válido cuenta), cupos cubiertos según disponibilidad y ausencia de cargas activas o recientes. Respeta las pausas por país y el mantenimiento.
+
+Desde las 07:03 de Honduras, o la hora configurada si es posterior, se exige una detección exitosa de la jornada en los últimos tres minutos. De medianoche a las 06:40 se usa el último corte validado en los tres minutos previos a medianoche. Si queda trabajo diario, este conserva la prioridad aunque termine de madrugada.
+
+A las 06:40 se pausa el retroactivo. Cada solicitud al Gateway tiene como límite ese corte. Si una tarea queda a medias, se conserva la evaluación previa y se posterga sin consumir un intento. El servidor espera la siguiente carga y el fin de su cola antes de reanudar. El horario anterior de 02:00 a 17:40 solo se aplica en instalaciones sin S3.
 
 Solo se solicita a Clef la variable pendiente de confusión de producto. El resultado parcial previo se conserva. El nuevo resultado y el cambio a `completed` se guardan en una sola transacción tras validar el par con la evaluación original de Gemma. Los cambios de contexto, asignación o documentos pasan a `review` para revisión sin sobrescribir la evaluación. Los errores transitorios tienen hasta tres intentos separados por al menos cinco minutos. Una postergación por prioridad diaria no consume intentos.
 

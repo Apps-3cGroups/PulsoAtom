@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GatewayApiClient } from '../src/services/gatewayApiClient.js';
+import { GatewayApiClient, withGatewayBudget } from '../src/services/gatewayApiClient.js';
 import { GatewayEvaluator } from '../src/gateway-evaluator.js';
 import { evaluationInput, evaluationInstructions, evaluationSchema } from '../src/evaluator.js';
 import { CLEF_FLASH_OUTPUT_SCHEMA_VERSION, clefFlashEvaluationSchema } from '../src/services/clefFlashSchema.js';
@@ -33,6 +33,28 @@ const evaluator = (json = envelope(), overrides = {}) => {
   return { instance, calls };
 };
 const code = expected => error => { assert.equal(error.code, expected); return true; };
+
+test('el límite de recuperación solo afecta las llamadas de su propio modelo', async () => {
+  const timeouts = [];
+  const client = new GatewayApiClient({ ...base, fetchImpl: async (_, options) => {
+    timeouts.push(JSON.parse(options.body).timeout_ms);
+    return mockResponse(envelope());
+  } });
+  const invoke = () => client.invoke({ toolKey: base.toolKey, method: 'POST', path: '/v1/chat/completions' });
+  let budget = 5000;
+  const retro = withGatewayBudget(() => {
+    if (!budget) throw new Error('corte');
+    return budget;
+  }, async () => {
+    await invoke();
+    budget = 2000;
+    await invoke();
+    budget = 0;
+    await assert.rejects(invoke(), /corte/);
+  });
+  await Promise.all([retro, invoke()]);
+  assert.deepEqual(timeouts, [5000, 180000, 2000]);
+});
 
 test('configured item instructions reach only their own checklist entry and keep the response contract', async () => {
   const { instance, calls } = evaluator();

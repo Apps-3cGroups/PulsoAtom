@@ -664,6 +664,48 @@ test('el retroactivo deja pasar reintentos, cupos sin reservar, detecciones venc
   assert.equal(idleForRecovery(state, night), false);
 });
 
+function enableS3(t) {
+  const original = process.env.ATOM_S3_DAILY_FROM;
+  process.env.ATOM_S3_DAILY_FROM = '2026-12-29';
+  t.after(() => {
+    if (original == null) delete process.env.ATOM_S3_DAILY_FROM;
+    else process.env.ATOM_S3_DAILY_FROM = original;
+  });
+}
+
+test('S3 da prioridad a la cola diaria, cruza medianoche y exige otra entrega después de las 06:40', async t => {
+  const f = await recoveryFixture();
+  enableS3(t);
+  const state = await f.store.read();
+  const runtime = state.settings.automationRuntime;
+  const idle = date => idleForRecovery(state, new Date(date + '-06:00'));
+  Object.assign(runtime, { activityDate: '2026-12-30', loads: [{ country: 'HN', empty: true }],
+    lastSuccessfulDetectionAt: '2026-12-31T18:01:00-06:00' });
+  assert.equal(idle('2026-12-31T18:02:00'), true);
+  assert.equal(idle('2027-01-01T00:01:00'), false);
+  runtime.lastSuccessfulDetectionAt = '2026-12-31T23:59:25-06:00';
+  assert.equal(idle('2026-12-31T23:59:59'), true);
+  assert.equal(idle('2027-01-01T00:00:00'), true);
+  state.jobs.push({ id: 'daily', automation: {}, status: 'retry_wait' });
+  assert.equal(idle('2027-01-01T01:03:00'), false);
+  state.jobs.pop();
+  assert.equal(idle('2027-01-01T01:03:05'), true);
+  runtime.loads = [];
+  assert.equal(idle('2027-01-01T05:30:00'), false);
+  runtime.loads.push({ country: 'HN', empty: true });
+  assert.equal(idle('2027-01-01T06:39:58'), true);
+  assert.equal(idle('2027-01-01T06:40:00'), false);
+  assert.equal(idle('2027-01-01T07:03:00'), false);
+  runtime.activityDate = '2026-12-31';
+  runtime.lastSuccessfulDetectionAt = '2027-01-01T07:02:00-06:00';
+  assert.equal(idle('2027-01-01T07:02:59'), false);
+  assert.equal(idle('2027-01-01T07:03:00'), false);
+  runtime.lastSuccessfulDetectionAt = '2027-01-01T07:03:00-06:00';
+  assert.equal(idle('2027-01-01T07:03:01'), true);
+  runtime.alerts = [{id:'source-unavailable'}];
+  assert.equal(idle('2027-01-01T07:03:02'), false);
+});
+
 test('el retroactivo abandona el intento si aparece trabajo diario antes de publicar', async () => {
   const f = await recoveryFixture();
   const before = await f.store.read();
@@ -718,6 +760,30 @@ async function outageFixture(failing = modelIds) {
   return { ...f, rows, recover: row => recoverOne(f.store, f.registry, row, refreshAutomationJob, () => now) };
 }
 
+test('S3 retoma la tarea de madrugada al finalizar la cola y conserva el otro modelo', async t => {
+  const f = await outageFixture(['clef-local']);
+  enableS3(t);
+  const now = new Date('2026-12-30T00:38:00-06:00');
+  await f.store.transaction(s => {
+    Object.assign(s.settings.automationRuntime, {
+      activityDate: '2026-12-28', loads: [{ country: 'HN', empty: true }],
+      lastSuccessfulDetectionAt: '2026-12-29T23:59:35-06:00',
+    });
+    s.jobs.push({ id: 'diario', status: 'running' });
+  });
+  const before = await f.store.read();
+  const run = () => recoverOne(f.store, f.registry, f.rows[0], refreshAutomationJob, () => now);
+  await assert.rejects(run());
+  assert.equal(f.calls.length, 2);
+  await f.store.transaction(s => s.jobs.pop());
+  await run();
+  const done = await f.store.read();
+  assert.equal(done.clefRecoveryDone, f.rows[0].tid);
+  assert.deepEqual(done.evaluations.slice(0, 2), before.evaluations);
+  assert.equal(f.calls.length, 3);
+  assert.equal(f.calls.at(-1).id, 'clef-local');
+});
+
 test('Gateway recupera ambos resultados en turnos distintos y conserva sus parciales originales', async () => {
   const f = await outageFixture();
   const initial = await f.store.read();
@@ -759,8 +825,15 @@ test('Gateway no consume cupo diario ni llama al modelo para selecciones fuera d
   assert.equal(f.calls.length, 2);
 });
 
-test('Gateway mantiene la cola separada y posterga sin agotar intentos durante una carga', async () => {
+for (const reason of ['carga', 'corte']) test('Gateway posterga sin agotar intentos por ' + reason, async t => {
   const f = await outageFixture();
+  enableS3(t);
+  let clock = new Date('2026-12-30T06:39:55-06:00');
+  await f.store.transaction(s => Object.assign(s.settings.automationRuntime, {
+    activityDate: '2026-12-28', loads: [{ country: 'HN', empty: true }],
+    lastSuccessfulDetectionAt: '2026-12-29T23:59:35-06:00',
+  }));
+  const before = await f.store.read();
   const [row] = f.rows;
   const writes = [];
   let released = false;
@@ -774,20 +847,20 @@ test('Gateway mantiene la cola separada y posterga sin agotar intentos durante u
     execute: async (sql, args) => { writes.push(args); },
     release: () => { released = true; },
   }) } };
-  f.store.reader.ingestionBusy = async () => true;
-  await runRecovery(f.store, f.registry, refreshAutomationJob);
+  f.store.reader.ingestionBusy = async () => reason === 'carga';
+  f.store.reader.read = options => {
+    clock = new Date('2026-12-30T06:40:00-06:00');
+    return f.store.readWithConversations(options);
+  };
+  await runRecovery(f.store, f.registry, refreshAutomationJob, () => clock);
+  assert.deepEqual(await f.store.read(), before);
   assert.equal(released, true);
   assert.deepEqual(writes, [['gateway_wait', 'deferred', 0, 0, row.tid, 'gateway_wait']]);
-  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls.length, reason === 'carga' ? 2 : 3);
 });
 
 test('S3 espera el depósito y evalúa la muestra una sola vez con ambos modelos. El país vacío queda sin alerta', async t => {
-  const original = process.env.ATOM_S3_DAILY_FROM;
-  process.env.ATOM_S3_DAILY_FROM = '2026-12-29';
-  t.after(() => {
-    if (original == null) delete process.env.ATOM_S3_DAILY_FROM;
-    else process.env.ATOM_S3_DAILY_FROM = original;
-  });
+  enableS3(t);
   const f = fixture();
   let polls = 0;
   f.store.readAutomationSource = async ({date}) => {
