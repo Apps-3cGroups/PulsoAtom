@@ -141,6 +141,9 @@ test('the deployment shell is valid and keeps its health checks without invoking
   assert.match(workflow, /timeout-minutes: 60/);
   assert.doesNotMatch(script, /git pull|--claim --id|--release --id/);
   assert.match(script, /--between-blocks/);
+  const protection = script.slice(script.indexOf('S3_CHANGED=false'), script.indexOf('lease --claim'));
+  assert.ok(protection.includes('api/src/automation-scheduler.js api/src/store.js'));
+  assert.ok(protection.includes('[ "$PREVIOUS_HEAD" = "$TARGET_SHA" ]'));
   assert.ok(script.indexOf('lease --claim') < script.indexOf('npm ci'));
   assert.match(script, /pm2 startOrReload[\s\S]+lease --release[\s\S]+atom-s3-daily\.js" --check/);
   const restart = script.indexOf('pm2 startOrReload');

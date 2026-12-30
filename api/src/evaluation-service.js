@@ -396,6 +396,7 @@ export async function processTask(store, registry, job, task, conversation, cata
       const attempt = { id: randomUUID(), jobId: job.id, taskId: task.id, round: task.round, profileId: profile.id,
         provider: profile.provider, requestedModel: profile.model, variableIds: pending.map(v => v.id), status: 'running', startedAt: now() };
       await attemptStore.transaction(s => s.attempts.push(attempt));
+      attemptStore.onAttemptStarted?.(attempt.id);
       const started = Date.now();
       let attemptMetadata = {};
       try {

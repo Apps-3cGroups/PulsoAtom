@@ -344,9 +344,98 @@ export class MysqlStore {
     }
     return state;
   }
+  // Only the active pair may be modified. The rest of the job contributes
+  // counters and prerequisites, never partial payloads in a writable collection.
+  async loadAutomationTask(connection, jobId, task, phase, attemptIds) {
+    const { id, conversationId } = task;
+    const publish = phase === 'publish';
+    // Only the final alert transaction can edit settings. Keep the read-only
+    // policy separate so a projection can never replace portal_settings.
+    const state = emptyState();
+    if (phase === 'claim') {
+      const [rows] = await connection.execute(`SELECT JSON_OBJECT('automation', payload->'$.automation',
+        'evaluationMaintenance', payload->'$.evaluationMaintenance') AS policy FROM portal_settings WHERE id = 'settings'`);
+      state.runPolicy = rows.length ? decode(rows[0].policy) : {};
+    }
+    const read = async (key, sql, params) => {
+      const [rows] = await connection.execute(sql, params);
+      state[key] = rows.map(row => decode(row.payload));
+    };
+    await read('jobs', 'SELECT payload FROM evaluation_jobs WHERE id = ?', [jobId]);
+    const [tasks] = await connection.execute(`SELECT conversation_key AS cid,
+      IF(conversation_key = ?, payload, JSON_OBJECT('jobId', job_key, 'conversationId', conversation_key,
+        'status', status_key, 'profile', JSON_OBJECT('id', profile_key), 'error', JSON_EXTRACT(payload, '$.error'))) AS payload
+      FROM evaluation_tasks WHERE job_key = ? ORDER BY sequence_id`, [conversationId, jobId]);
+    state.taskProgress = [];
+    for (const row of tasks) (row.cid === conversationId ? state.tasks : state.taskProgress).push(decode(row.payload));
+    if (phase === 'finish') {
+      // Settings include the complete prompt history. Fetch them only to
+      // add an error or resolve this task's alert, under the same app lock.
+      const current = state.tasks.find(t => t.id === id);
+      const [rows] = await connection.execute(`SELECT payload FROM portal_settings WHERE id = 'settings'
+        AND (? = 1 OR JSON_CONTAINS(payload, JSON_OBJECT('id', ?), '$.automationRuntime.alerts'))`,
+        [Number(current?.status !== 'completed' || !!current?.error), 'task:' + id]);
+      if (rows.length) state.settings = decode(rows[0].payload);
+      else if (current?.status !== 'completed' || current?.error) throw new Error('Missing automation settings');
+    }
+    if (attemptIds.length && (phase === 'attempt' || publish)) {
+      await read('attempts', `SELECT payload FROM evaluation_attempts WHERE id IN (${attemptIds.map(() => '?').join(',')}) ORDER BY sequence_id`, attemptIds);
+      if (state.attempts.length !== attemptIds.length || state.attempts.some(a => a.taskId !== id || a.jobId !== jobId)) {
+        throw new Error('Unexpected evaluation attempt history');
+      }
+    }
+    if (publish && state.jobs.length) {
+      await read('catalog', 'SELECT payload FROM catalog_items ORDER BY sequence_id', []);
+      await read('catalogVersions', 'SELECT payload FROM catalog_versions ORDER BY sequence_id', []);
+      // Keep the supersession guard even when a newer job has not published yet.
+      const [newer] = await connection.execute(`SELECT payload FROM evaluation_jobs
+        WHERE payload->>'$.purpose' = 'operational' AND payload->>'$.createdAt' > ?
+        AND JSON_CONTAINS(payload, JSON_QUOTE(?), '$.conversationIds')`, [state.jobs[0].createdAt, conversationId]);
+      state.jobs.push(...newer.map(row => decode(row.payload)));
+      await read('evaluations', 'SELECT payload FROM evaluations WHERE conversation_key = ? ORDER BY sequence_id', [conversationId]);
+      await read('operationalRefs', 'SELECT payload FROM operational_refs WHERE id = ?', [conversationId]);
+    }
+    return state;
+  }
   evaluationWorker(jobId, recovery) {
     const load = connection => this.loadEvaluationWorker(connection, jobId, recovery);
     return {
+      ...(!recovery && {
+        // Claim and close update only the job. Never hydrate historical model
+        // answers here. Error recovery still uses the full worker transaction.
+        blockTransaction: fn => this.transaction(fn, ['jobs'], async connection => {
+          const state = await this.load(connection, []);
+          const [jobs] = await connection.execute(`SELECT payload FROM evaluation_jobs
+            WHERE id = ? OR payload->>'$.status' = 'running'`, [jobId]);
+          state.jobs = jobs.map(row => decode(row.payload));
+          const [tasks] = await connection.execute('SELECT payload FROM evaluation_tasks WHERE job_key = ? ORDER BY sequence_id', [jobId]);
+          state.tasks = tasks.map(row => decode(row.payload));
+          return state;
+        }),
+        readBlockContext: () => this.readSnapshot(async connection => {
+          const state = await this.load(connection, ['catalogVersions', 'modelPolicies']);
+          // One lookup outside the write lock per block. No DDL or new index
+          // needed. All later reads use the primary key, even on retries.
+          const [rows] = await connection.execute(`SELECT id, payload->>'$.taskId' AS taskId
+            FROM evaluation_attempts WHERE payload->>'$.jobId' = ? ORDER BY sequence_id`, [jobId]);
+          state.attempts = rows;
+          return state;
+        }),
+        heartbeat: (token, at) => this.transaction(state => {
+          const job = state.jobs[0];
+          if (job?.status === 'running' && job.workerToken === token && (!job.updatedAt || job.updatedAt < at)) job.updatedAt = at;
+        }, ['jobs'], async connection => {
+          const [rows] = await connection.execute('SELECT payload FROM evaluation_jobs WHERE id = ?', [jobId]);
+          return { jobs: rows.map(row => decode(row.payload)) };
+        }),
+        forTask: (task, phase, attemptIds) => ({
+          transaction: async fn => {
+            const keys = ['jobs', 'tasks', 'attempts'];
+            if (phase === 'publish') keys.push('evaluations', 'operationalRefs');
+            return this.transaction(fn, keys, connection => this.loadAutomationTask(connection, jobId, task, phase, attemptIds));
+          },
+        }),
+      }),
       read: () => this.readSnapshot(load),
       transaction: fn => this.transaction(fn, ['jobs', 'tasks', 'attempts', 'evaluations', 'operationalRefs'], load),
     };
@@ -562,6 +651,12 @@ export class AtomHistoryStore {
     return {
       ...worker,
       ...evaluationHooks(this),
+      ...(worker.forTask && { forTask: (task, phase, attemptIds) => ({
+        ...worker.forTask(task, phase, attemptIds),
+        ...evaluationHooks(this),
+        // Both source checks still read Atom afresh. They only use the transcript.
+        readWithConversations: () => this.reader.read({ fresh: true, conversationIds: [task.conversationId] }),
+      }) }),
       readWithConversations: async ({ fresh = false, conversationIds } = {}) => {
         const [state, source] = await Promise.all([worker.read(), this.reader.read({ fresh, ...(conversationIds !== undefined ? { conversationIds } : {}) })]);
         return this.attach(state, source);
