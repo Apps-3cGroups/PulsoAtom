@@ -194,7 +194,7 @@ export async function startEvaluationBatch(store, evaluator, options = {}) {
   if (!Array.isArray(requestedIds) || !requestedIds.length || requestedIds.length > 3 || new Set(requestedIds).size !== requestedIds.length
     || (purpose === 'comparison' && requestedIds.length < 2) || (explicitOperationalModels && requestedIds.length !== 2)) throw new AppError(422, 'Selecciona modelos distintos: dos para operación o hasta tres para comparar.', 'INVALID_MODELS');
   const executionOrder = options.executionOrder || (purpose === 'operational' && state.settings.automation?.executionOrder) || 'conversation-first';
-  if (!['conversation-first', 'model-first', 'parallel'].includes(executionOrder)) throw new AppError(422, 'El orden de ejecución es inválido.', 'INVALID_EXECUTION_ORDER');
+  if (!['conversation-first', 'model-first', 'block-first', 'parallel'].includes(executionOrder)) throw new AppError(422, 'El orden de ejecución es inválido.', 'INVALID_EXECUTION_ORDER');
   const profiles = requestedIds.map(id => registry.snapshot(options.automation
     ? registry.profiles.find(p => p.id === id) || registry.resolve(id) : registry.resolve(id)));
   if (new Set(profiles.map(p => `${p.provider}:${p.model}`)).size !== profiles.length) throw new AppError(422, 'Dos perfiles apuntan al mismo modelo. Selecciona modelos distintos.', 'DUPLICATE_MODEL');
@@ -226,6 +226,7 @@ export async function startEvaluationBatch(store, evaluator, options = {}) {
     ...(options.oneOffRun ? { oneOffRun: structuredClone(options.oneOffRun) } : {}),
     sourceJobId: options.sourceJobId || null, scheduleDate: options.automation?.runDate || options.scheduleDate || null, from: options.from || null, to: options.to || null, country: options.country || null,
     total: candidates.length * profiles.length, caseCount: candidates.length, completed: 0, failed: 0, errors: [], conversationIds: candidates.map(c => c.id),
+    ...(executionOrder === 'block-first' ? { blockSize: options.automation?.configuration.blockSize ?? state.settings.automation?.blockSize ?? 5 } : {}),
     modelProfiles: profiles, fallback, mode: dual ? 'dual' : 'single', executionOrder, concurrency: Math.min(3, Math.max(1, Number(options.concurrency) || 1)), maintenanceId: options.maintenanceId || null, policyVersion: policy.version, catalogVersions, pendingOnly, demo: !!state.metadata.demo,
     idempotencyKey: options.idempotencyKey || null, requestHash, createdAt: now(), updatedAt: now(), finishedAt: null };
   const tasks = candidates.flatMap(c => {
@@ -332,6 +333,13 @@ async function processJob(store, registry, job, catalog, onProgress, selectedTas
       // Await the whole phase, including bounded retries and persistence, before
       // the next model starts. Resume uses these same persisted profile phases.
       for (const profile of job.modelProfiles) await runTasks(tasks.filter(t => t.profile.id === profile.id));
+    } else if (job.executionOrder === 'block-first') {
+      const ids = [...new Set(tasks.map(t => t.conversationId))];
+      const size = Math.max(1, job.blockSize || 5);
+      for (let i = 0; i < ids.length; i += size) {
+        const block = new Set(ids.slice(i, i + size));
+        for (const p of job.modelProfiles) await runTasks(tasks.filter(t => block.has(t.conversationId) && t.profile.id === p.id), 1);
+      }
     } else if (job.executionOrder === 'parallel') {
       await Promise.all(job.modelProfiles.map(p => runTasks(tasks.filter(t => t.profile.id === p.id), job.modelConcurrency?.[p.id] || 1)));
     } else await runTasks(tasks);

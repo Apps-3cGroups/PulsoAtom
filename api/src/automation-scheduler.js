@@ -108,8 +108,18 @@ export async function startAutomationWorker(store, evaluator, jobId, date = new 
     const job = state.jobs.find(j => j.id === jobId);
     if (!job?.automation) return null;
     if (!state.tasks.some(t => t.jobId === jobId && runnable(state, job, t, date))) { refreshAutomationJob(state, job, date); return null; }
-    const tasks = state.tasks.filter(t => t.jobId === jobId && due(t, date)
+    let tasks = state.tasks.filter(t => t.jobId === jobId && due(t, date)
       && !['SOURCE_CHANGED', 'RECONFIGURE_MODELS'].includes(t.error?.code) && countryCanRun(state.settings, job.conversationCountries[t.conversationId], date));
+    // Don't let a second phase waiting on a delayed retry starve later blocks.
+    // Keep both phases of each eligible conversation in the same claim.
+    if (job.executionOrder === 'block-first') {
+      const eligible = new Set();
+      for (const task of tasks) {
+        if (!eligible.has(task.conversationId) && runnable(state, job, task, date)) eligible.add(task.conversationId);
+        if (eligible.size >= job.automation.configuration.blockSize) break;
+      }
+      tasks = tasks.filter(t => eligible.has(t.conversationId));
+    }
     if (!tasks.length) { refreshAutomationJob(state, job, date); return null; }
     Object.assign(job, { status: 'running', workerToken: randomUUID(), updatedAt: date.toISOString(), lastServedAt: date.toISOString(), finishedAt: null });
     return { job: structuredClone(job), tasks: structuredClone(tasks) };
@@ -185,6 +195,12 @@ async function processAutomationQuantum(store, evaluator, { job, tasks }, date) 
     };
     if (job.executionOrder === 'parallel') {
       await Promise.all(job.modelProfiles.map(p => pool(quantum.filter(t => t.profile.id === p.id), config.concurrency[p.id], run)));
+    } else if (job.executionOrder === 'block-first') {
+      // One shared inference host. Await persistence and recheck pause/retry
+      // eligibility in run() before every task, including the second phase.
+      for (const profile of job.modelProfiles) {
+        for (const task of quantum) if (task.profile.id === profile.id) await run(task);
+      }
     } else if (job.executionOrder === 'model-first') {
       await pool(quantum, config.concurrency[quantum[0].profile.id], run);
     } else {

@@ -883,3 +883,54 @@ test('S3 espera el depósito y evalúa la muestra una sola vez con ambos modelos
   for(const row of state.dailyAssignments) assert.deepEqual(f.calls.filter(c=>c.conversationId===row.conversationId).map(c=>c.id).sort(),modelIds);
   assert.ok(!state.settings.automationRuntime.alerts?.some(a=>a.country==='PA'));
 });
+
+test('block-first runs one request at a time per shared host and finishes each pair of phases before advancing', async () => {
+  let active = 0, peak = 0;
+  const f = fixture(async () => {
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+  });
+  await f.store.transaction(s => {
+    const automation = { ...s.settings.automation, executionOrder: 'block-first', blockSize: 2,
+      concurrency: { 'clef-local': 3, 'gemma-local': 3 } };
+    saveAutomationConfiguration(s, { expectedVersion: s.settings.version || 1, automation }, { id: 'test', name: 'Test' });
+  });
+  await f.tick();
+  const [c, g] = modelIds;
+  assert.deepEqual(f.calls.map(t => t.id), [c, c, g, g]);
+  assert.deepEqual(f.calls.slice(0, 2).map(t => t.conversationId), f.calls.slice(2).map(t => t.conversationId));
+  await f.tick(61000);
+  assert.equal(peak, 1);
+  assert.deepEqual(f.calls.map(t => t.id), [c, c, g, g, c, g]);
+  assert.equal((await f.store.read()).jobs[0].status, 'completed');
+});
+
+test('block-first respects a pause mid-block and only fills missing tasks on resume', async () => {
+  const f = fixture(async () => {
+    if (f.calls.length === 1) await f.store.transaction(s => { s.settings.automation.paused = true; });
+  });
+  await f.store.transaction(s => Object.assign(s.settings.automation, { executionOrder: 'block-first', blockSize: 2 }));
+  await f.tick();
+  assert.equal(f.calls.length, 1);
+  await f.store.transaction(s => { s.settings.automation.paused = false; });
+  await f.tick(2000);
+  await f.tick(4000);
+  const [c, g] = modelIds;
+  assert.deepEqual(f.calls.map(t => t.id), [c, c, g, g, c, g]);
+  assert.equal(new Set(f.calls.map(t => t.id + t.conversationId)).size, 6);
+});
+
+test('block-first skips a blocked second phase while the first model awaits a retry', async () => {
+  const f = fixture(async () => { if (f.calls.length === 1) throw new AppError(502, 'Pendiente', 'AI_UNAVAILABLE'); });
+  await f.store.transaction(s => Object.assign(s.settings.automation, { executionOrder: 'block-first', blockSize: 1 }));
+  await f.tick();
+  await f.tick(2000);
+  const [c, g] = modelIds;
+  assert.deepEqual(f.calls.map(t => t.id), [c, c, g]);
+  assert.notEqual(f.calls[0].conversationId, f.calls[2].conversationId);
+  await f.tick(61000);
+  await f.tick(62000);
+  assert.equal((await f.store.read()).jobs[0].status, 'completed');
+  assert.equal(f.calls.length, 7);
+});
