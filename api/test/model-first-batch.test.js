@@ -1,3 +1,4 @@
+import { automationConfiguration } from '../src/automation-configuration.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
@@ -221,4 +222,13 @@ test('local dual readiness rejects a disabled or duplicate model; authorization 
   const blocked = await admin.post({ scope: 'new', reviewMode: 'local-dual' }).expect(409);
   assert.equal(blocked.body.error.code, 'EVALUATION_MAINTENANCE');
   assert.equal(f.state.jobs.length, 0);
+});
+
+test('manual block-first uses the saved block size and ordered profiles even with higher concurrency', async () => {
+  const f = fixture(3);
+  f.state.settings.automation = { ...automationConfiguration(f.state.settings), blockSize: 2 };
+  const job = await runEvaluationBatch(f.store, f.registry, { modelIds, executionOrder: 'block-first', max: 3, concurrency: 3 });
+  assert.equal(job.completed, 6);
+  const [g, c] = modelIds;
+  assert.deepEqual(f.calls.map(t => t.profileId), [g, g, c, c, g, c]);
 });

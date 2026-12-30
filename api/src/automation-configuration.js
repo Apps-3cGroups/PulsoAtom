@@ -23,7 +23,7 @@ export const automationSchema = z.object({
   countries: z.array(z.object({ code: countryCode, name: z.string().trim().min(1).max(120), enabled: z.boolean(), paused: z.boolean(), dailyLimit: positive(100000) }).strict()).max(300)
     .refine(rows => new Set(rows.map(c => c.code)).size === rows.length, 'Un país solo puede configurarse una vez.'),
   selection: z.enum(['random', 'newest', 'oldest']), includeOpen: z.boolean(),
-  executionOrder: z.enum(['parallel', 'model-first', 'conversation-first']),
+  executionOrder: z.enum(['parallel', 'model-first', 'block-first', 'conversation-first']),
   modelOrder: z.array(z.enum(AUTOMATION_MODELS)).length(2).refine(ids => new Set(ids).size === 2),
   pollSeconds: z.number().int().min(10).max(3600), blockSize: positive(100),
   concurrency: z.object({ 'clef-local': positive(3), 'gemma-local': positive(3) }).strict(),

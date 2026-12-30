@@ -14,7 +14,7 @@ import './evaluation-configuration.css';
 
 const modelNames = { 'clef-local': 'Clef', 'gemma-local': 'Gemma' };
 const models = Object.keys(modelNames);
-const modes = [{ value: 'parallel', label: 'Paralelo' }, { value: 'model-first', label: 'Secuencial por lote' }, { value: 'conversation-first', label: 'Secuencial por conversación' }];
+const modes = [{ value: 'block-first', label: 'Secuencial por bloque' }, { value: 'parallel', label: 'Paralelo' }, { value: 'model-first', label: 'Secuencial por lote' }, { value: 'conversation-first', label: 'Secuencial por conversación' }];
 const keepPolling = () => true;
 
 export default function EvaluationConfiguration() {
@@ -125,8 +125,8 @@ export default function EvaluationConfiguration() {
         {field('Modo de ejecución', <Select aria-label="Modo de ejecución" options={modes} value={draft.executionOrder} disabled={controlsDisabled} onChange={value => change(['executionOrder'], value)} />)}
         {draft.executionOrder !== 'parallel' && field('Orden de los modelos', <Select aria-label="Orden de los modelos" value={draft.modelOrder[0]} disabled={controlsDisabled} onChange={value => change(['modelOrder'], [value, ...models.filter(id => id !== value)])} options={models.map(id => ({ value: id, label: `${modelNames[id]} primero; ${modelNames[models.find(other => other !== id)]} después` }))} />)}
         {integer(['blockSize'], 'Conversaciones por bloque', 1, 100)}
-        {models.map(id => <div key={id}>{integer(['concurrency', id], `Solicitudes simultáneas de ${modelNames[id]}`, 1, 3)}{integer(['timeoutMs', id], `Tiempo máximo de ${modelNames[id]}`, 1000, 600000, 'ms')}</div>)}
-      </div><Alert type="info" showIcon message="Si un modelo falla, el otro continúa" description="Las revisiones incompletas quedan identificadas. El orden se conserva por lote o por conversación, incluso al reanudar. En paralelo, cada modelo tiene su propio límite de concurrencia." /></section> },
+        {models.map(id => <div key={id}>{draft.executionOrder !== 'block-first' && integer(['concurrency', id], `Solicitudes simultáneas de ${modelNames[id]}`, 1, 3)}{integer(['timeoutMs', id], `Tiempo máximo de ${modelNames[id]}`, 1000, 600000, 'ms')}</div>)}
+      </div><Alert type="info" showIcon message="Si un modelo falla, el otro continúa" description={draft.executionOrder === 'block-first' ? 'Cada modelo revisa el mismo bloque por turno, con una sola solicitud activa. Después comienza el siguiente bloque.' : 'Las revisiones incompletas quedan identificadas. El orden se conserva por lote o por conversación, incluso al reanudar. En paralelo, cada modelo tiene su propio límite de concurrencia.'} /></section> },
       { key: 'operation', label: 'Operación', children: <section className="automation-panel"><div className="automation-grid">
         {field('Inicio de detección', <Input type="time" aria-label="Inicio de detección" value={draft.time} disabled={controlsDisabled} onChange={e => change(['time'], e.target.value)} />, 'Las cargas de Atom siguen iniciando a las 00:01.')}
         {field('Zona horaria', <Select aria-label="Zona horaria" value={draft.timezone} disabled={controlsDisabled} onChange={value => change(['timezone'], value)} options={[...new Set([draft.timezone, 'America/Tegucigalpa', 'America/Panama', 'America/Mexico_City', 'UTC'])].map(value => ({ value, label: value }))} />)}

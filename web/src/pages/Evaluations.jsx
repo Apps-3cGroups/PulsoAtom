@@ -77,7 +77,7 @@ export function ManualBatchControls({ automation, max, manualLimit, reviewMode, 
       <label htmlFor="manual-batch-size">Cantidad máxima<Select id="manual-batch-size" aria-label="Cantidad máxima de conversaciones" value={max} disabled={disabled} onChange={onMaxChange} options={sizes.map(value => ({ value, label: `${value} conversaciones` }))} /></label>
       <label htmlFor="manual-batch-models">Modelos para este lote<Select id="manual-batch-models" aria-label="Modelos para este lote" value={reviewMode} disabled={disabled} onChange={onReviewModeChange} options={[{ value: 'local-dual', label: 'Gemma y Clef', disabled: !localDualAvailable }, { value: 'configured', label: 'Modelos de la configuración' }]} /></label>
     </div>
-    <div className="manual-batch-preview" aria-live="polite"><PlayCircleOutlined aria-hidden="true" /><div><strong>Hasta {max} conversaciones{dual && <> · hasta {max * 2} revisiones</>}</strong><span>{dual ? automation ? automation.executionOrder === 'parallel' ? 'Clef y Gemma se ejecutan en paralelo sobre las mismas conversaciones.' : `${automation.modelOrder[0] === 'clef-local' ? 'Clef' : 'Gemma'} primero y ${automation.modelOrder[1] === 'clef-local' ? 'Clef' : 'Gemma'} después, ${automation.executionOrder === 'model-first' ? 'por lote' : 'por conversación'}.` : 'Primero Gemma y después Clef, sobre las mismas conversaciones.' : 'Se utilizará la política de modelos guardada.'}</span><small>Se evaluarán las conversaciones elegibles más recientes. Esta selección aplica solo a este lote.</small></div></div>
+    <div className="manual-batch-preview" aria-live="polite"><PlayCircleOutlined aria-hidden="true" /><div><strong>Hasta {max} conversaciones{dual && <> · hasta {max * 2} revisiones</>}</strong><span>{dual ? automation ? automation.executionOrder === 'parallel' ? 'Clef y Gemma se ejecutan en paralelo sobre las mismas conversaciones.' : `${automation.modelOrder[0] === 'clef-local' ? 'Clef' : 'Gemma'} primero y ${automation.modelOrder[1] === 'clef-local' ? 'Clef' : 'Gemma'} después, ${automation.executionOrder === 'model-first' ? 'por lote' : automation.executionOrder === 'block-first' ? 'por bloque' : 'por conversación'}.` : 'Primero Gemma y después Clef, sobre las mismas conversaciones.' : 'Se utilizará la política de modelos guardada.'}</span><small>Se evaluarán las conversaciones elegibles más recientes. Esta selección aplica solo a este lote.</small></div></div>
     {!localDualAvailable && <p className="manual-batch-unavailable">Gemma y Clef estarán disponibles cuando ambos modelos locales estén habilitados.</p>}
   </div>;
 }
@@ -88,7 +88,7 @@ export function JobModelProgress({ job }) {
   if (!profiles.length && !progress.length) return <span className="muted">—</span>;
   const labels = profiles.length ? profiles.map(profile => profile.label || profile.id) : progress.map(model => model.label || model.profileId);
   return <div className="job-model-progress">
-    <strong>{labels.join(job.executionOrder === 'model-first' ? ' → ' : ' + ')}</strong>
+    <strong>{labels.join(['model-first', 'block-first'].includes(job.executionOrder) ? ' → ' : ' + ')}</strong>
     {progress.map(model => {
       const processed = (model.completed || 0) + (model.partial || 0) + (model.failed || 0);
       const issues = (model.partial || 0) + (model.failed || 0);
