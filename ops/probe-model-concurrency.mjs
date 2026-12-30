@@ -105,7 +105,7 @@ async function main() {
   if (process.argv[2] === '--status' && /^model-probe-[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(process.argv[3])) {
     const log = await readFile('.data/review-runs/' + process.argv[3] + '/worker.log', 'utf8');
     const last = JSON.parse(log.trim().split('\n').at(-1));
-    if (!['waiting','compared','review','expired'].includes(last.state)) stop();
+    if (!['waiting','compared','review','expired','testing','stopped'].includes(last.state)) stop();
     return last;
   }
   if (process.argv.length !== 3 || process.argv[2] !== '--wait') stop();
