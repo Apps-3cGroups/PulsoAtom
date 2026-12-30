@@ -18,14 +18,15 @@ const due = (task, date) => ['pending', 'interrupted'].includes(task.status)
 function prerequisitesFinished(state, job, task, date) {
   if (job.executionOrder === 'parallel') return true;
   const earlier = job.modelProfiles.slice(0, job.modelProfiles.findIndex(p => p.id === task.profile.id)).map(p => p.id);
-  return !state.tasks.some(t => t.jobId === job.id && earlier.includes(t.profile.id) && !finished(t)
-    && countryCanRun(state.settings, job.conversationCountries[t.conversationId], date)
+  const tasks = state.taskProgress ? state.tasks.concat(state.taskProgress) : state.tasks;
+  return !tasks.some(t => t.jobId === job.id && earlier.includes(t.profile.id) && !finished(t)
+    && countryCanRun(state.runPolicy ?? state.settings, job.conversationCountries[t.conversationId], date)
     && (job.executionOrder === 'model-first' || t.conversationId === task.conversationId));
 }
 const runnable = (state, job, task, date) => due(task, date)
   && !(state.jobs.find(j => j.id === job.id) || job).automation?.cancelledAt
   && !['SOURCE_CHANGED', 'RECONFIGURE_MODELS'].includes(task.error?.code)
-  && countryCanRun(state.settings, job.conversationCountries[task.conversationId], date)
+  && countryCanRun(state.runPolicy ?? state.settings, job.conversationCountries[task.conversationId], date)
   && prerequisitesFinished(state, job, task, date);
 export function automationClock(date, timezone) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
@@ -34,7 +35,8 @@ export function automationClock(date, timezone) {
 }
 
 function updateAutomationProgress(state, job, date = new Date()) {
-  const tasks = state.tasks.filter(t => t.jobId === job.id && t.status !== 'deferred');
+  const all = state.taskProgress ? state.tasks.concat(state.taskProgress) : state.tasks;
+  const tasks = all.filter(t => t.jobId === job.id && t.status !== 'deferred');
   job.completed = tasks.filter(t => t.status === 'completed').length;
   job.partial = tasks.filter(t => t.status === 'partial').length;
   job.failed = tasks.filter(t => ['failed', 'partial'].includes(t.status)).length;
@@ -125,7 +127,10 @@ async function processAutomationQuantum(store, evaluator, { job, tasks }, date) 
   const timer = setInterval(async () => {
     if (heartbeatBusy) return;
     heartbeatBusy = true;
-    try { await fenced.transaction(s => { s.jobs.find(j => j.id === job.id).updatedAt = new Date().toISOString(); }); } catch { /* A replaced worker cannot refresh its lease. */ }
+    try {
+      if (store.heartbeat) await store.heartbeat(job.workerToken, new Date().toISOString());
+      else await fenced.transaction(s => { s.jobs.find(j => j.id === job.id).updatedAt = new Date().toISOString(); });
+    } catch { /* A replaced worker cannot refresh its lease. */ }
     finally { heartbeatBusy = false; }
   }, 15000);
   timer.unref();
@@ -145,7 +150,11 @@ async function processAutomationQuantum(store, evaluator, { job, tasks }, date) 
     const ids = [...new Set(quantum.map(t => t.conversationId))].slice(0, config.blockSize);
     quantum = quantum.filter(t => ids.includes(t.conversationId));
     const run = async task => {
-      const canRun = await fenced.transaction(s => {
+      const scoped = store.forTask && store.readWithConversations;
+      const phase = name => scoped ? fencedStore(store.forTask(task, name), job) : fenced;
+      const attemptStore = phase('attempt');
+      const publisher = phase('publish');
+      const canRun = await attemptStore.transaction(s => {
         const current = s.tasks.find(t => t.id === task.id);
         if (!runnable(s, job, current, date)) return false;
         current.automaticAttempts = (current.automaticAttempts || 0) + 1;
@@ -155,15 +164,15 @@ async function processAutomationQuantum(store, evaluator, { job, tasks }, date) 
       if (!canRun) return;
       let error;
       try {
-        const source = await readSource(store, [task.conversationId]);
-        await processTask(fenced, registry, job, task, source.conversations.find(c => c.id === task.conversationId), catalog);
+        const source = await readSource(publisher, [task.conversationId]);
+        await processTask(publisher, registry, job, task, source.conversations.find(c => c.id === task.conversationId), catalog, attemptStore);
       } catch (caught) {
         if (caught.code === 'WORKER_REPLACED') throw caught;
         const normalized = databaseError(caught);
         error = { code: normalized instanceof AppError ? normalized.code : 'EVALUATION_FAILED', message: normalized instanceof AppError ? normalized.message : 'No se pudo completar la evaluación.',
           ...(normalized.code === 'DATABASE_TRANSIENT' ? { databaseCode: normalized.details?.databaseCode } : {}) };
       }
-      await fenced.transaction(s => {
+      await phase('finish').transaction(s => {
         const current = s.tasks.find(t => t.id === task.id);
         if (error && current.status !== 'completed') { current.error = error; current.status = 'failed'; }
         if (current.status !== 'completed' && current.error && transient(current.error.code) && current.automaticAttempts <= config.retries) {
@@ -179,9 +188,17 @@ async function processAutomationQuantum(store, evaluator, { job, tasks }, date) 
         }
       });
     };
+    // A failed lane must not release the block while another model is still
+    // publishing. Stop taking work, drain in-flight calls, then recover once.
+    let failure;
     const pool = async (items, concurrency, handler) => {
       const queue = [...items];
-      await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => { while (queue.length) await handler(queue.shift()); }));
+      await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+        while (!failure && queue.length) {
+          try { await handler(queue.shift()); }
+          catch (error) { failure ||= error; }
+        }
+      }));
     };
     if (job.executionOrder === 'parallel') {
       await Promise.all(job.modelProfiles.map(p => pool(quantum.filter(t => t.profile.id === p.id), config.concurrency[p.id], run)));
@@ -192,10 +209,11 @@ async function processAutomationQuantum(store, evaluator, { job, tasks }, date) 
       await pool(ids, Math.min(...Object.values(config.concurrency)), async id => {
         for (const p of job.modelProfiles) {
           const task = quantum.find(t => t.conversationId === id && t.profile.id === p.id);
-          if (task) await run(task);
+          if (task && !failure) await run(task);
         }
       });
     }
+    if (failure) throw failure;
     await fenced.transaction(s => refreshAutomationJob(s, s.jobs.find(j => j.id === job.id), new Date(Math.max(date.getTime(), Date.now()))));
     return (await readState(store)).jobs.find(j => j.id === job.id);
   } catch (error) {

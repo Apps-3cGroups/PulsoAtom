@@ -105,3 +105,11 @@ GROUP BY 1, 2, 3;
 ```
 
 Una conversación puede tener dos tareas. Para obtener el total de conversaciones, usar el recuento distinto de identificadores de toda la selección.
+
+## Prueba de concurrencia de los modelos
+
+El flujo de GitHub Actions `Run Pulso review selection` admite `queue-model-probe` y `model-probe-status`. Usar el mismo identificador `model-probe-AAAA-MM-DD` con la fecha de lanzamiento en Honduras. La primera acción solo pone en espera una prueba para esa jornada. La segunda lee su estado. Si expira la ventana, la prueba termina sin reprogramarse.
+
+El piloto reserva el bloqueo del retroactivo cuando la cola diaria se libera. Usa una conversación sintética y el catálogo de IA activo. Ejecuta Clef y Gemma en serie y después simultáneamente, con una sola tarea por modelo. Devuelve tiempos en milisegundos y la cantidad de diferencias de decisión o evidencia por modelo. No modifica evaluaciones ni cambia la configuración diaria. La comparación de un solo caso mide compatibilidad básica y tiempos puntuales. Para ajustar la concurrencia de futuras jornadas hay que considerar también la capacidad sostenida del Gateway y revisar cualquier diferencia.
+
+Las tareas diarias conservan el orden, los modelos, los prompts y los límites de su configuración original. Cada actualización obtiene el par de la conversación y un resumen de progreso de las demás. El índice opcional `ix_attempts_task` evita recorrer el historial de intentos por cada consulta. Durante su creación se conserva la búsqueda por el campo JSON original. La escritura sigue protegida por el bloqueo de aplicación y por la identidad del trabajador. Los procesos de recuperación utilizan su propia ruta de lectura.

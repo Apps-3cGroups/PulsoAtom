@@ -883,3 +883,100 @@ test('S3 espera el depósito y evalúa la muestra una sola vez con ambos modelos
   for(const row of state.dailyAssignments) assert.deepEqual(f.calls.filter(c=>c.conversationId===row.conversationId).map(c=>c.id).sort(),modelIds);
   assert.ok(!state.settings.automationRuntime.alerts?.some(a=>a.country==='PA'));
 });
+
+for (const [mode, concurrency, expected] of [['conversation-first', 1, 1], ['parallel', 1, 2], ['parallel', 2, 4]]) {
+  test('daily scoped processing preserves each pair and evidence ' + mode + '/' + concurrency, async () => {
+    const active = new Map(), peak = new Map();
+    let simultaneous = 0, max = 0;
+    const f = fixture(async ({id}) => {
+      active.set(id, (active.get(id) || 0) + 1);
+      peak.set(id, Math.max(peak.get(id) || 0, active.get(id)));
+      max = Math.max(max, ++simultaneous);
+      await new Promise(resolve => setTimeout(resolve, id === 'clef-local' ? 18 : 10));
+      simultaneous--;
+      active.set(id, active.get(id) - 1);
+    }, 'gateway');
+    await f.store.transaction(s => {
+      s.settings.automation.executionOrder = mode;
+      s.settings.automation.concurrency = Object.fromEntries(modelIds.map(id => [id, concurrency]));
+    });
+    // Mirror the SQL boundary. Only the selected conversation is writable.
+    const worker = {
+      read: f.store.read, transaction: f.store.transaction,
+      forTask: (task, phase) => ({
+        transaction: fn => f.store.transaction(async state => {
+          const publish = phase === 'publish';
+          const pair = t => t.conversationId === task.conversationId;
+          const scoped = { ...state, tasks: state.tasks.filter(pair),
+            taskProgress: state.tasks.filter(t => !pair(t)).map(({jobId, conversationId, profile, status, error}) =>
+              ({ jobId, conversationId, profile, status, error })),
+            attempts: state.attempts.filter(t => t.taskId === task.id),
+            evaluations: publish ? state.evaluations.filter(pair) : [],
+            operationalRefs: publish ? state.operationalRefs.filter(r => r.id === task.conversationId) : [] };
+          const result = await fn(scoped);
+          for (const key of ['evaluations', 'attempts', 'operationalRefs']) {
+            for (const row of scoped[key]) if (!state[key].includes(row)) state[key].push(row);
+          }
+          return result;
+        }),
+      }),
+    };
+    const atom = new AtomHistoryStore({ evaluationWorker: () => worker }, { read: options => f.store.readWithConversations(options) });
+    f.store.evaluationWorker = id => atom.evaluationWorker(id);
+    await f.tick();
+    const state = await f.store.read();
+    assert.equal(max, expected);
+    assert.deepEqual(modelIds.map(id => peak.get(id)), [concurrency, concurrency]);
+    assert.equal(state.jobs[0].status, 'completed');
+    assert.equal(state.jobs[0].completed, 6);
+    assert.equal(state.operationalRefs.length, 3);
+    assert.equal(state.attempts.length, 6);
+    assert.equal(new Set(state.attempts.map(a => a.taskId)).size, 6);
+    for (const ref of state.operationalRefs) {
+      const result = operationalEvaluation(state, state.evaluations.find(e => e.id === ref.evaluationId));
+      assert.equal(result.conversationId, ref.id);
+      assert.equal(result.results.length, 2);
+      for (const flag of result.results) {
+        assert.equal(flag.comparison.agreement, 'agree-positive');
+        for (const cell of flag.comparison.cells) assert.equal(cell.result.evidence[0].messageId, ref.id + '-msg');
+      }
+    }
+  });
+}
+
+test('a failed parallel claim stops new work and drains the other model before releasing the block', async () => {
+  const hold = gate(), began = gate(), failed = gate();
+  const f = fixture(async ({ id }) => {
+    assert.equal(id, 'gemma-local');
+    began.resolve();
+    await hold.promise;
+  }, 'gateway');
+  const scoped = {
+    read: f.store.read, transaction: f.store.transaction, readWithConversations: f.store.readWithConversations,
+    forTask: task => ({
+      readWithConversations: f.store.readWithConversations.bind(f.store),
+      transaction: async fn => {
+        if (task.profile.id === 'clef-local') {
+          await began.promise;
+          failed.resolve();
+          throw new Error('synthetic write failure');
+        }
+        return f.store.transaction(fn);
+      },
+    }),
+  };
+  f.store.evaluationWorker = () => scoped;
+  const run = await runAutomationTick(f.store, f.registry, f.date);
+  await failed.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  const during = await f.store.read();
+  hold.resolve();
+  await assert.rejects(run.completion, /synthetic write failure/);
+  assert.equal(during.jobs[0].status, 'running');
+  const after = await f.store.read();
+  assert.equal(f.calls.length, 1);
+  assert.equal(after.evaluations.length, 1);
+  assert.equal(after.evaluations[0].profileId, 'gemma-local');
+  assert.equal(after.jobs[0].status, 'queued');
+  assert.equal(after.tasks.filter(t => t.status === 'pending').length, 5);
+});

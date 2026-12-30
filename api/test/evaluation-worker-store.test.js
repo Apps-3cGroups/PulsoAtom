@@ -26,10 +26,19 @@ function fixture() {
       statements.push({ sql, params });
       if (sql.startsWith('SELECT')) {
         const table = /FROM (\w+)/.exec(sql)[1];
+        if (sql.includes('AS policy')) return [[{ policy: { automation: { enabled: true } } }]];
+        if (sql.includes('AS cid')) return [records.evaluation_tasks.filter(r => r.jobId === params[1]).map(r => ({
+          cid: r.conversationId, payload: r.conversationId === params[0] ? structuredClone(r)
+            : { jobId: r.jobId, conversationId: r.conversationId, status: r.status, profile: r.profile, error: r.error },
+        }))];
+        if (sql.includes('JSON_CONTAINS')) return [records.evaluation_jobs.filter(j => j.createdAt > params[0] && j.conversationIds.includes(params[1])).map(payload => ({payload}))];
+        if (sql.includes('conversation_key = ?')) return [records.evaluations.filter(r => r.conversationId === params[0]).map(payload => ({payload}))];
+        if (sql.includes('task_key') || sql.includes('$.taskId')) return [records.evaluation_attempts.filter(r => r.taskId === params[0]).map(payload => ({payload}))];
         const rows = (records[table] || []).filter(row => sql.includes('$.jobId') ? params.includes(row.jobId) : params.includes(row.id));
         if (sql.includes("'$.status'")) return [rows.filter(row => row.status === 'running').map(payload => ({ payload: structuredClone(payload) }))];
         return [rows.map(payload => ({ payload: structuredClone(payload) }))];
       }
+      if (sql.startsWith('INSERT INTO evaluation_jobs ')) { records.evaluation_jobs[0] = JSON.parse(params[1]); return [[]]; }
       assert.match(sql, /^INSERT INTO evaluation_tasks /);
       records.evaluation_tasks[0] = JSON.parse(params[1]);
       return [[]];
@@ -106,4 +115,53 @@ test('transient database failures expose a safe retry code without SQL or creden
   }
   const error = new Error('Programming error');
   assert.equal(databaseError(error), error);
+});
+
+for (const indexed of [true, false]) test('daily task reads only its pair, preserves other conversations and keeps newer jobs (index=' + indexed + ')', async () => {
+  const f = fixture(), r = f.records;
+  r.evaluation_jobs[0].createdAt = '2026-12-28';
+  r.evaluation_jobs[1].createdAt = '2026-12-29';
+  r.evaluation_tasks[0].conversationId = 'conversation';
+  r.evaluation_tasks.push({ id: 'peer', conversationId: 'conversation', jobId: 'job', status: 'completed' },
+    { id: 'another', conversationId: 'different', jobId: 'job', status: 'pending', profileStates: { retained: true } });
+  r.evaluations[0].conversationId = r.evaluations[1].conversationId = 'conversation';
+  r.evaluation_attempts[0].taskId = 'task';
+  f.store.hasReadIndex = async () => indexed;
+  const atom = new AtomHistoryStore(f.store, { read: async options => ({ options }) });
+  const worker = atom.evaluationWorker('job');
+  const task = r.evaluation_tasks[0];
+  const attempt = worker.forTask(task, 'attempt');
+  assert.deepEqual((await attempt.readWithConversations()).options, { fresh: true, conversationIds: ['conversation'] });
+  assert.equal(f.statements.length, 0);
+  const other = structuredClone(r.evaluation_tasks.at(-1));
+  await attempt.transaction(s => {
+    assert.equal(s.runPolicy.automation.enabled, true);
+    assert.deepEqual(s.tasks.map(t => t.id), ['task', 'peer']);
+    assert.deepEqual(s.attempts.map(t => t.id), ['attempt']);
+    assert.equal(s.taskProgress[0].status, 'pending');
+    assert.equal(s.taskProgress[0].profileStates, undefined);
+    assert.equal(s.evaluations.length, 0);
+    s.tasks[0].status = 'completed';
+  });
+  assert.equal(f.statements.some(s => s.sql.includes('task_key')), indexed);
+  assert.deepEqual(r.evaluation_tasks.at(-1), other);
+  await worker.forTask(task, 'publish').transaction(s => {
+    assert.deepEqual(s.evaluations.map(e => e.id), ['result', 'anchor']);
+    assert.deepEqual(s.jobs.map(j => j.id), ['job', 'newer']);
+    assert.deepEqual(s.operationalRefs.map(r => r.id), ['conversation']);
+    assert.equal(s.tasks[0].status, 'completed');
+  });
+  assert.equal(f.statements.filter(s => s.sql.startsWith('INSERT')).length, 1);
+  assert.equal(atom.evaluationWorker('job', {cid:'conversation'}).forTask, undefined);
+});
+
+test('heartbeat only refreshes the current owner without fetching answers', async () => {
+  const f = fixture();
+  f.records.evaluation_jobs[0].workerToken = 'owner';
+  const worker = f.store.evaluationWorker('job');
+  await worker.heartbeat('old', 'stale');
+  assert.equal(f.records.evaluation_jobs[0].updatedAt, undefined);
+  await worker.heartbeat('owner', 'recent');
+  assert.equal(f.records.evaluation_jobs[0].updatedAt, 'recent');
+  assert.ok(f.statements.every(s => /app_lock|evaluation_jobs/.test(s.sql)));
 });
