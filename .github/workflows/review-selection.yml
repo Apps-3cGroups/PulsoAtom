@@ -10,7 +10,7 @@ on:
         description: 'Check, probe both models, start the durable run, or inspect status'
         required: true
         type: choice
-        options: [check, diagnose, locked-probe, locked-pilot, validate-start, start, status, queue-model-probe, model-probe-status]
+        options: [check, diagnose, locked-probe, locked-pilot, validate-start, start, status, queue-model-probe, model-probe-status, paused-model-probe]
 permissions:
   contents: read
 concurrency:
@@ -34,7 +34,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Set-StrictMode -Version Latest
           if ($env:REVIEW_REQUEST_ID -notmatch '^[a-z0-9][a-z0-9-]{2,79}$') { throw 'Invalid request identifier.' }
-          if ($env:REVIEW_ACTION -notin @('check', 'diagnose', 'locked-probe', 'locked-pilot', 'validate-start', 'start', 'status', 'queue-model-probe', 'model-probe-status')) { throw 'Invalid review operation.' }
+          if ($env:REVIEW_ACTION -notin @('check', 'diagnose', 'locked-probe', 'locked-pilot', 'validate-start', 'start', 'status', 'queue-model-probe', 'model-probe-status', 'paused-model-probe')) { throw 'Invalid review operation.' }
           if ($env:GITHUB_SHA -notmatch '^[a-f0-9]{40}$') { throw 'Invalid deployed revision.' }
           if ([string]::IsNullOrWhiteSpace($env:TD_APPS_SSH_KEY)) { throw 'Missing SSH key.' }
           foreach ($tool in @('ssh', 'scp', 'icacls')) {
@@ -77,6 +77,10 @@ jobs:
             action=authorize-start
           fi
           case "$action" in
+            paused-model-probe)
+              [[ "$request" =~ ^model-probe-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || exit 2
+              node ../ops/probe-paused-models.mjs "$request"
+              ;;
             queue-model-probe|model-probe-status)
               [[ "$request" =~ ^model-probe-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || exit 2
               run_dir=".data/review-runs/$request"
