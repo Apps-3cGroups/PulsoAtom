@@ -518,8 +518,8 @@ test('empty availability avoids empty jobs and deduplicates distinct no-load and
   assert.equal(s.settings.automationRuntime.alerts.filter(a => a.type === 'missing_load').length, 1);
 });
 
-for (const exhausted of [false, true]) {
-  test(`automatic retry dispatches checks with the saved Gemma answer (${exhausted ? 'explicit resume' : 'scheduled'})`, async () => {
+for (const [exhausted, blocks] of [[false, false], [true, false], [false, true]]) {
+  test(`automatic retry dispatches checks with the saved Gemma answer (blocks=${blocks}, ${exhausted ? 'explicit resume' : 'scheduled'})`, async () => {
     const product = 'asistente_confundio_producto';
     let first = true;
     const f = fixture(call => {
@@ -533,6 +533,7 @@ for (const exhausted of [false, true]) {
     }, 'gateway');
     await f.store.transaction(s => {
       const seed = createState(false);
+      if (blocks) s.settings.automation.executionOrder = 'block-first';
       if (exhausted) s.settings.automation.retries = 0;
       const ids = [product, 'asistente_dio_info_incorrecta', 'sustituto_aplicable', 'faltante_agotado', 'asistente_no_registro_faltante_agotado'];
       s.catalog = seed.catalog.filter(v => ids.includes(v.id)).map(v => ({ ...v, active: true }));
@@ -545,7 +546,7 @@ for (const exhausted of [false, true]) {
     });
     const wakes = [], sync = [];
     const atom = new AtomHistoryStore({
-      evaluationWorker: () => ({ read: f.store.read, transaction: f.store.transaction }),
+      evaluationWorker: () => blocks ? scopedWorker(f) : ({ read: f.store.read, transaction: f.store.transaction }),
       fapShortagePilot: {}, priceVerifications: {}, substitutionVerifications: {}, productConfusionVerifications: {},
     }, { read: options => f.store.readWithConversations(options) });
     for (const kind of ['Fap', 'Price', 'Substitution', 'ProductConfusion']) {
@@ -557,7 +558,7 @@ for (const exhausted of [false, true]) {
     const before = await f.store.read();
     assert.equal(before.tasks.find(t => t.profile.id === 'clef-local').status, exhausted ? 'partial' : 'retry_wait');
     const gemma = before.evaluations.find(e => e.profileId === 'gemma-local');
-    assert.ok(gemma);
+    if (blocks) assert.equal(gemma, undefined); else assert.ok(gemma);
     assert.deepEqual(wakes, []);
     sync.length = 0;
     if (exhausted) {
@@ -567,13 +568,17 @@ for (const exhausted of [false, true]) {
     await f.tick(31000);
     const after = await f.store.read();
     assert.equal(after.jobs[0].status, 'completed');
-    assert.deepEqual(f.calls.at(-1).variableIds, [product]);
+    assert.deepEqual(f.calls.at(blocks ? -2 : -1).variableIds, [product]);
     assert.equal(f.calls.length, 3);
     assert.equal(after.dailyAssignments.length, 1);
     assert.ok(after.evaluations.some(e => e.id === before.evaluations.find(row => row.partial).id && e.partial));
-    assert.deepEqual(after.evaluations.filter(e => e.profileId === 'gemma-local'), [gemma]);
+    if (blocks) {
+      const clef = after.tasks.find(t => t.profile.id === 'clef-local');
+      assert.deepEqual(after.evaluations.find(e => e.id === clef.evaluationId).attemptIds,
+        after.attempts.filter(a => a.taskId === clef.id).map(a => a.id));
+    } else assert.deepEqual(after.evaluations.filter(e => e.profileId === 'gemma-local'), [gemma]);
     assert.deepEqual(wakes.sort(), ['Fap', 'Price', 'ProductConfusion', 'Substitution']);
-    assert.deepEqual(sync, [gemma.conversationId]);
+    assert.deepEqual(sync, blocks ? after.tasks.map(t => t.conversationId) : [gemma.conversationId]);
     assert.equal(after.priceAutomaticChecks[0].businessHoursPolicyVersion, BUSINESS_HOURS_POLICY_VERSION);
     for (const key of ['price', 'productConfusion', 'substitution', 'fap']) {
       const checks = after[`${key}AutomaticChecks`];
@@ -934,3 +939,74 @@ test('block-first skips a blocked second phase while the first model awaits a re
   assert.equal((await f.store.read()).jobs[0].status, 'completed');
   assert.equal(f.calls.length, 7);
 });
+
+test('daily scoped blocks preserve both responses, attempts and evidence', async () => {
+  const mode = 'block-first', concurrency = 1, expected = 1;
+  const active = new Map(), peak = new Map();
+  let simultaneous = 0, max = 0;
+  const f = fixture(async ({id}) => {
+    active.set(id, (active.get(id) || 0) + 1);
+    peak.set(id, Math.max(peak.get(id) || 0, active.get(id)));
+    max = Math.max(max, ++simultaneous);
+    await new Promise(resolve => setTimeout(resolve, id === 'clef-local' ? 18 : 10));
+    simultaneous--;
+    active.set(id, active.get(id) - 1);
+  }, 'gateway');
+  await f.store.transaction(s => {
+    s.settings.automation.executionOrder = mode;
+    s.settings.automation.concurrency = Object.fromEntries(modelIds.map(id => [id, concurrency]));
+  });
+  const worker = scopedWorker(f);
+  const atom = new AtomHistoryStore({ evaluationWorker: () => worker }, { read: options => f.store.readWithConversations(options) });
+  f.store.evaluationWorker = id => atom.evaluationWorker(id);
+  await f.tick();
+  const state = await f.store.read();
+  assert.equal(max, expected);
+  assert.deepEqual(modelIds.map(id => peak.get(id)), [concurrency, concurrency]);
+  assert.equal(state.jobs[0].status, 'completed');
+  assert.equal(state.jobs[0].completed, 6);
+  assert.equal(state.operationalRefs.length, 3);
+  assert.equal(state.attempts.length, 6);
+  for (const e of state.evaluations) assert.deepEqual(e.attemptIds, state.attempts.filter(a => a.taskId === e.taskId).map(a => a.id));
+  assert.equal(new Set(state.attempts.map(a => a.taskId)).size, 6);
+  for (const ref of state.operationalRefs) {
+    const result = operationalEvaluation(state, state.evaluations.find(e => e.id === ref.evaluationId));
+    assert.equal(result.conversationId, ref.id);
+    assert.equal(result.results.length, 2);
+    for (const flag of result.results) {
+      assert.equal(flag.comparison.agreement, 'agree-positive');
+      for (const cell of flag.comparison.cells) assert.equal(cell.result.evidence[0].messageId, ref.id + '-msg');
+    }
+  }
+});
+
+function scopedWorker(f) {
+  // Mirror the SQL boundary. Only the selected conversation is writable.
+  return {
+    read: f.store.read, transaction: f.store.transaction, blockTransaction: f.store.transaction,
+    readBlockContext: async () => {
+      const { settings, catalogVersions, attempts } = await f.store.read();
+      return { settings, catalogVersions, attempts: attempts.map(({id, taskId}) => ({id, taskId})) };
+    },
+    forTask: (task, phase, attemptIds) => ({
+      transaction: fn => f.store.transaction(async state => {
+        const publish = phase === 'publish';
+        const pair = t => t.conversationId === task.conversationId;
+        const scoped = { ...state, tasks: state.tasks.filter(pair),
+          taskProgress: state.tasks.filter(t => !pair(t)).map(({jobId, conversationId, profile, status, error}) =>
+            ({ jobId, conversationId, profile, status, error })),
+          attempts: state.attempts.filter(t => attemptIds.includes(t.id)),
+          evaluations: publish ? state.evaluations.filter(pair) : [],
+          operationalRefs: publish ? state.operationalRefs.filter(r => r.id === task.conversationId) : [] };
+        const result = await fn(scoped);
+        for (const key of ['priceAutomaticChecks','fapAutomaticChecks','substitutionAutomaticChecks','productConfusionAutomaticChecks']) {
+        if (scoped[key]) state[key] = scoped[key];
+      }
+      for (const key of ['evaluations', 'attempts', 'operationalRefs']) {
+          for (const row of scoped[key]) if (!state[key].includes(row)) state[key].push(row);
+        }
+        return result;
+      }),
+    }),
+  };
+}

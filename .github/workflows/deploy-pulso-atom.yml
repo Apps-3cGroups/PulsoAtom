@@ -268,6 +268,9 @@ jobs:
           S3_CHANGED=false
           if ! git diff --quiet "$PREVIOUS_HEAD" HEAD -- api/scripts/atom-s3-daily.js api/src/atom-s3-*.js; then
             S3_CHANGED=true
+          fi
+          # On a retry HEAD may already point to a revision that never restarted.
+          if [ "$S3_CHANGED" = true ] || [ "$PREVIOUS_HEAD" = "$TARGET_SHA" ] || ! git diff --quiet "$PREVIOUS_HEAD" HEAD -- api/src/automation-scheduler.js api/src/store.js; then
             echo "Waiting for a safe interval between evaluation blocks"
             S3_LEASE="deployment:$(node -p 'require("node:crypto").randomUUID()')"
             if ! lease --claim --wait-idle-seconds 2700; then S3_LEASE=""; fail "Could not secure evaluation window"; fi
